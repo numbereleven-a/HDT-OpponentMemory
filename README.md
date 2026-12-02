@@ -1,11 +1,13 @@
 # Opponent Memory
 
-> [!WARNING]
-> **Hearthstone Deck Tracker (HDT) is ending plugin support on November 30, 2026.**
+[**Русская версия**](README.ru.md)
+
+> [!IMPORTANT]
+> **Hearthstone Deck Tracker (HDT) ended official plugin support on November 30, 2026.**
 >
-> Starting on that date, HDT will no longer load installed plugins or allow new plugins to be installed.
+> Because HDT 1.61+ no longer loads plugins on its own, this plugin now works together with **[HDT-Plugin-Loader](https://github.com/numbereleven-a/HDT-Plugin-Loader)** (portable launcher for Windows x64, no admin rights required).
 >
-> [Read HearthSim’s official announcement](https://help.hearthsim.net/en/articles/18470784-what-s-changing-about-plugins-in-hdt)
+> [Download HDT-Plugin-Loader](https://github.com/numbereleven-a/HDT-Plugin-Loader/releases/latest) · [Read HearthSim's official announcement](https://help.hearthsim.net/en/articles/18470784-what-s-changing-about-plugins-in-hdt)
 
 Opponent Memory is a plugin for [Hearthstone Deck Tracker](https://github.com/HearthSim/Hearthstone-Deck-Tracker) that shows opponent tavern tiers, highlights your most recent opponent, and tracks completed encounters in Solo Battlegrounds.
 
@@ -71,7 +73,7 @@ Opponent Memory tracks opponents by temporary in-game Player IDs rather than nam
 
 ## Configuration
 
-Open `Options -> Tracker -> Plugins -> Opponent Memory -> Settings`.
+Open `PLUGINS -> Opponent Memory -> Settings` (or `PLUGINS -> Manage Plugins... -> Opponent Memory -> Settings`).
 
 * **General:** encounter counts, last combat damage, highlighting, placement side, ghost encounters, and hiding the overlay when Hearthstone is not in focus
 * **Visual:** positioning, per-row alignment, scale, font, text style, and opacity
@@ -87,21 +89,14 @@ Use the `↻` button beside the installed version to check for updates. Checks r
 * Battlegrounds Duos is not supported. The overlay stays hidden and encounter tracking stops outside Solo Battlegrounds.
 * Tavern tiers and combat results depend on the information available to HDT. Missing data is not presented as a confirmed value.
 
-## Installation
+## Installation (HDT 1.61+)
 
-Download the ZIP from the [latest release](https://github.com/numbereleven-a/HDT-OpponentMemory/releases/latest).
+Because official plugin support was removed from Hearthstone Deck Tracker on November 30, 2026, install and run this plugin together with **[HDT-Plugin-Loader](https://github.com/numbereleven-a/HDT-Plugin-Loader)**:
 
-### Drag and drop
-
-1. Open `Options -> Tracker -> Plugins`.
-2. Drag the downloaded ZIP into the plugins window.
-3. Restart HDT and enable **Opponent Memory**.
-
-### Manual install
-
-1. Extract `OpponentMemory.dll` from the ZIP into `%appdata%\HearthstoneDeckTracker\Plugins`.
-2. Restart HDT.
-3. Enable **Opponent Memory** in `Options -> Tracker -> Plugins`.
+1. Download the ZIP from the [latest release](https://github.com/numbereleven-a/HDT-OpponentMemory/releases/latest).
+2. Extract `OpponentMemory.dll` into `%appdata%\HearthstoneDeckTracker\Plugins` (create the `Plugins` folder if it does not exist).
+3. Download and extract **[HDT-Plugin-Loader](https://github.com/numbereleven-a/HDT-Plugin-Loader/releases/latest)** into any convenient folder.
+4. Launch HDT via `HDT-Plugin-Loader.exe` and configure **Opponent Memory** from the **`PLUGINS`** menu in HDT's top bar.
 
 If the plugin does not appear, right-click `OpponentMemory.dll`, open **Properties**, and select **Unblock** if available.
 
