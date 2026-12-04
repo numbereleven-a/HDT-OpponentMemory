@@ -93,21 +93,48 @@ namespace OpponentMemory
 				.Select(entity => new { Entity = entity, PlayerId = entity.GetTag(GameTag.PLAYER_ID), Place = entity.GetTag(GameTag.PLAYER_LEADERBOARD_PLACE) })
 				.Where(x => x.PlayerId > 0 && x.Place > 0 && x.Place <= 8)
 				.GroupBy(x => x.PlayerId)
-				.Select(group => group.First())
+				.Select(group => SelectPreferredHero(group.Select(x => x.Entity)))
+				.Where(hero => hero != null)
+				.Select(hero => new { Hero = hero!, PlayerId = hero!.GetTag(GameTag.PLAYER_ID), Place = hero!.GetTag(GameTag.PLAYER_LEADERBOARD_PLACE) })
 				.OrderBy(x => x.Place)
-				.Select(x => new LeaderboardPlayer(x.PlayerId, x.Place, x.PlayerId == localPlayerId, x.Entity.Health <= 0, x.Entity.GetTag(GameTag.PLAYER_TECH_LEVEL)))
+				.Select(x => new LeaderboardPlayer(x.PlayerId, x.Place, x.PlayerId == localPlayerId, x.Hero.Health <= 0, x.Hero.GetTag(GameTag.PLAYER_TECH_LEVEL)))
 				.ToArray();
 		}
 
 		private Entity? FindHero(int playerId)
 		{
 			var heroes = Entities
-				.Where(entity => entity.IsHero && entity.GetTag(GameTag.PLAYER_ID) == playerId)
-				.ToArray();
-			return heroes.FirstOrDefault(entity =>
-				entity.HasTag(GameTag.PLAYER_LEADERBOARD_PLACE)
-				&& entity.GetTag(GameTag.PLAYER_LEADERBOARD_PLACE) is > 0 and <= 8)
-				?? heroes.FirstOrDefault();
+				.Where(entity => entity.IsHero && entity.GetTag(GameTag.PLAYER_ID) == playerId);
+			return SelectPreferredHero(heroes);
+		}
+
+		private static Entity? SelectPreferredHero(IEnumerable<Entity> heroes)
+		{
+			Entity? best = null;
+			var bestScore = -1;
+			foreach(var hero in heroes)
+			{
+				var score = GetHeroPriority(hero);
+				if(best == null || score > bestScore || (score == bestScore && hero.Id > best.Id))
+				{
+					best = hero;
+					bestScore = score;
+				}
+			}
+			return best;
+		}
+
+		private static int GetHeroPriority(Entity hero)
+		{
+			var score = 0;
+			var place = hero.GetTag(GameTag.PLAYER_LEADERBOARD_PLACE);
+			if(place is > 0 and <= 8)
+				score += 4;
+			if(hero.IsInPlay)
+				score += 2;
+			else if(!hero.IsInSetAside && hero.GetTag(GameTag.ZONE) != (int)Zone.REMOVEDFROMGAME)
+				score += 1;
+			return score;
 		}
 
 		private Entity[] Entities => _entityCache ??= SnapshotEntities();
@@ -121,9 +148,18 @@ namespace OpponentMemory
 			{
 				try
 				{
-					return game.Entities.Values.ToArray();
+					var snapshot = new List<Entity>(game.Entities.Count);
+					foreach(var entity in game.Entities.Values)
+					{
+						if(entity != null)
+							snapshot.Add(entity);
+					}
+					return snapshot.ToArray();
 				}
 				catch(InvalidOperationException)
+				{
+				}
+				catch(ArgumentException)
 				{
 				}
 			}

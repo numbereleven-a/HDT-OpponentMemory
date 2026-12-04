@@ -32,6 +32,10 @@ namespace OpponentMemory
 		private int? _damagedPlayerId;
 		private int? _recordedDamageAmount;
 		private bool _opponentWasGhost;
+		private int? _earlyDamageRound;
+		private int? _earlyDamageOpponentPlayerId;
+		private int? _earlyDamagedPlayerId;
+		private int? _earlyDamageAmount;
 
 		public static bool WasStateRestoredDuringCombat(
 			bool restoredAtStart,
@@ -53,7 +57,34 @@ namespace OpponentMemory
 			bool roundAdvanced = false)
 			=> stateRestoredDuringCombat || roundAdvanced || playerTurnStartGenerationAtCombatStart != currentPlayerTurnStartGeneration;
 
-		public void StartCombat(int localPlayerId, int opponentPlayerId, int? localDurability, int? opponentDurability, bool opponentWasGhost)
+		public static int? ResolveDamagedCombatPlayerId(
+			int entityPlayerId,
+			bool controlledByLocalPlayer,
+			bool controlledByOpponent,
+			int localPlayerId,
+			int opponentPlayerId)
+		{
+			if(localPlayerId <= 0 || opponentPlayerId <= 0 || localPlayerId == opponentPlayerId)
+				return null;
+			if(entityPlayerId > 0)
+			{
+				if(entityPlayerId == localPlayerId)
+					return localPlayerId;
+				if(entityPlayerId == opponentPlayerId)
+					return opponentPlayerId;
+				return null;
+			}
+			if(controlledByLocalPlayer)
+				return localPlayerId;
+			if(controlledByOpponent)
+				return opponentPlayerId;
+			return null;
+		}
+
+		public static bool ShouldMarkRoundAdvanceInterrupted(int activeCombatRound, int currentRound)
+			=> activeCombatRound > 0 && currentRound > activeCombatRound + 1;
+
+		public void StartCombat(int localPlayerId, int opponentPlayerId, int? localDurability, int? opponentDurability, bool opponentWasGhost, int round = 0)
 		{
 			if(localPlayerId <= 0 || opponentPlayerId <= 0 || localPlayerId == opponentPlayerId)
 				return;
@@ -66,6 +97,45 @@ namespace OpponentMemory
 				_damagedPlayerId = null;
 				_recordedDamageAmount = null;
 				_opponentWasGhost = opponentWasGhost;
+				if(round > 0
+					&& _earlyDamageRound == round
+					&& _earlyDamageOpponentPlayerId == opponentPlayerId
+					&& (_earlyDamagedPlayerId == localPlayerId || _earlyDamagedPlayerId == opponentPlayerId))
+				{
+					_damagedPlayerId = _earlyDamagedPlayerId;
+					_recordedDamageAmount = _earlyDamageAmount;
+				}
+				ClearEarlyDamage();
+			}
+		}
+
+		public bool HasEarlyDamageFor(int round, int opponentPlayerId)
+		{
+			if(round <= 0 || opponentPlayerId <= 0)
+				return false;
+			lock(_sync)
+				return _earlyDamageRound == round && _earlyDamageOpponentPlayerId == opponentPlayerId && _earlyDamagedPlayerId.HasValue;
+		}
+
+		public void RecordEarlyHeroDamage(int round, int opponentPlayerId, int damagedPlayerId, int? exactDamage = null)
+		{
+			if(round <= 0 || opponentPlayerId <= 0 || damagedPlayerId <= 0)
+				return;
+			if(exactDamage.HasValue && exactDamage.Value <= 0)
+				return;
+			lock(_sync)
+			{
+				if(_localPlayerId.HasValue && _opponentPlayerId == opponentPlayerId)
+				{
+					RecordActiveHeroDamageLocked(damagedPlayerId, exactDamage);
+					return;
+				}
+				if(_earlyDamageRound == round && _earlyDamageOpponentPlayerId == opponentPlayerId && !exactDamage.HasValue && _earlyDamageAmount.HasValue)
+					return;
+				_earlyDamageRound = round;
+				_earlyDamageOpponentPlayerId = opponentPlayerId;
+				_earlyDamagedPlayerId = damagedPlayerId;
+				_earlyDamageAmount = exactDamage is > 0 ? exactDamage : null;
 			}
 		}
 
@@ -74,14 +144,17 @@ namespace OpponentMemory
 			if(exactDamage.HasValue && exactDamage.Value <= 0)
 				return;
 			lock(_sync)
+				RecordActiveHeroDamageLocked(damagedPlayerId, exactDamage);
+		}
+
+		private void RecordActiveHeroDamageLocked(int damagedPlayerId, int? exactDamage)
+		{
+			if(!exactDamage.HasValue && _recordedDamageAmount.HasValue)
+				return;
+			if(damagedPlayerId == _localPlayerId || damagedPlayerId == _opponentPlayerId)
 			{
-				if(!exactDamage.HasValue && _recordedDamageAmount.HasValue)
-					return;
-				if(damagedPlayerId == _localPlayerId || damagedPlayerId == _opponentPlayerId)
-				{
-					_damagedPlayerId = damagedPlayerId;
-					_recordedDamageAmount = exactDamage is > 0 ? exactDamage : null;
-				}
+				_damagedPlayerId = damagedPlayerId;
+				_recordedDamageAmount = exactDamage is > 0 ? exactDamage : null;
 			}
 		}
 
@@ -91,6 +164,7 @@ namespace OpponentMemory
 			{
 				_damagedPlayerId = null;
 				_recordedDamageAmount = null;
+				ClearEarlyDamage();
 			}
 		}
 
@@ -141,7 +215,10 @@ namespace OpponentMemory
 		public void Reset()
 		{
 			lock(_sync)
+			{
 				ClearActiveCombat();
+				ClearEarlyDamage();
+			}
 		}
 
 		private static int? GetDurabilityLoss(int? before, int? after)
@@ -162,6 +239,14 @@ namespace OpponentMemory
 			_damagedPlayerId = null;
 			_recordedDamageAmount = null;
 			_opponentWasGhost = false;
+		}
+
+		private void ClearEarlyDamage()
+		{
+			_earlyDamageRound = null;
+			_earlyDamageOpponentPlayerId = null;
+			_earlyDamagedPlayerId = null;
+			_earlyDamageAmount = null;
 		}
 	}
 }

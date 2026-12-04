@@ -8,6 +8,7 @@ namespace OpponentMemory
 	{
 		private static readonly TimeSpan PartialLobbyStabilityDelay = TimeSpan.FromSeconds(1);
 		private bool _standardLobbyInitialized;
+		private bool _partialLobbyInitialized;
 		private string? _candidateSignature;
 		private DateTime _candidateSinceUtc;
 
@@ -24,6 +25,8 @@ namespace OpponentMemory
 					_standardLobbyInitialized = players.Count == 8;
 				return _standardLobbyInitialized;
 			}
+			if(_partialLobbyInitialized)
+				return true;
 
 			var signature = string.Join(";", players.OrderBy(player => player.LeaderboardPlace).Select(player => player.PlayerId + ":" + player.LeaderboardPlace));
 			if(!string.Equals(signature, _candidateSignature, StringComparison.Ordinal))
@@ -32,12 +35,18 @@ namespace OpponentMemory
 				_candidateSinceUtc = nowUtc;
 				return false;
 			}
-			return nowUtc - _candidateSinceUtc >= PartialLobbyStabilityDelay;
+			if(nowUtc - _candidateSinceUtc >= PartialLobbyStabilityDelay)
+			{
+				_partialLobbyInitialized = true;
+				return true;
+			}
+			return false;
 		}
 
 		public void Reset()
 		{
 			_standardLobbyInitialized = false;
+			_partialLobbyInitialized = false;
 			ClearCandidate();
 		}
 

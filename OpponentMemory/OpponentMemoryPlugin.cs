@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading;
 using System.Windows;
@@ -14,6 +15,7 @@ namespace OpponentMemory
 {
 	public sealed class OpponentMemoryPlugin : IPlugin
 	{
+		private static readonly Version PluginVersion = ResolvePluginVersion();
 		private readonly EncounterTracker _tracker = new EncounterTracker();
 		private readonly CombatResultTracker _combatResultTracker = new CombatResultTracker();
 		private readonly CombatCompletionGate _combatCompletionGate = new CombatCompletionGate();
@@ -22,7 +24,8 @@ namespace OpponentMemory
 		private readonly LeaderboardReadiness _leaderboardReadiness = new LeaderboardReadiness();
 		private readonly TavernTierPulseTracker _pulseTracker = new TavernTierPulseTracker();
 		private readonly MatchIdentityRecovery _matchIdentityRecovery = new MatchIdentityRecovery();
-		private OpponentMemorySettings _settings = new OpponentMemorySettings();
+		private readonly Action _hideOverlayAction;
+		private volatile OpponentMemorySettings _settings = new OpponentMemorySettings();
 		private SettingsWindow? _settingsWindow;
 		private MenuItem? _menuItem;
 		private MenuItem? _enabledMenuItem;
@@ -35,7 +38,8 @@ namespace OpponentMemory
 		private DateTime _lastUpdateErrorLog;
 		private const int OverlayRefreshIntervalMs = 300;
 		private readonly Stopwatch _overlayRefresh = Stopwatch.StartNew();
-		private bool _forceOverlayRefresh = true;
+		private int _forceOverlayRefresh = 1;
+		private bool _overlayHidden = true;
 		private int? _ghostStatusRound;
 		private int? _ghostStatusPlayerId;
 		private bool _cachedScheduledIsGhost;
@@ -53,18 +57,25 @@ namespace OpponentMemory
 		private int _localPlayerIdAtCombatStart;
 		private int _activeCombatOpponentId;
 
+		public OpponentMemoryPlugin()
+		{
+			_hideOverlayAction = _overlay.Hide;
+		}
+
 		public string Name => "Opponent Memory";
 		public string Description =>
 			"Tracks how many times you have faced each opponent in Hearthstone Battlegrounds.\n\n" +
 			"GitHub: https://github.com/numbereleven-a/HDT-OpponentMemory";
 		public string ButtonText => "Settings";
 		public string Author => "numbereleven-a";
-		public Version Version => new Version(1, 8, 4);
+		public Version Version => PluginVersion;
 		public MenuItem MenuItem => _menuItem ??= BuildMenu();
 
 		public void OnLoad()
 		{
 			_settings = OpponentMemorySettings.Load();
+			_overlayHidden = true;
+			RequestOverlayRefresh();
 			_loaded = true;
 			GameEventBridge.Activate(this);
 			InvokeUi(() =>
@@ -80,6 +91,7 @@ namespace OpponentMemory
 			_loaded = false;
 			GameEventBridge.Deactivate(this);
 			ResetMatchState();
+			_overlayHidden = true;
 			InvokeUi(() => { _settingsWindow?.Close(); _settingsWindow = null; _overlay.Detach(); });
 			_settings.Save();
 			PluginLogger.Info("Unloaded.");
@@ -93,6 +105,7 @@ namespace OpponentMemory
 				return;
 			try
 			{
+				var settings = _settings;
 				_resolver.BeginTick();
 				if(!_resolver.IsSupportedSoloMatch())
 				{
@@ -108,14 +121,14 @@ namespace OpponentMemory
 							_sawMenu = true;
 					}
 					_wasSupported = false;
-					InvokeUi(_overlay.Hide);
+					HideOverlay();
 					return;
 				}
 				var round = _resolver.GetRound();
 				var gameHandles = _resolver.GetGameHandles();
 				if(!PrepareMatchState(gameHandles))
 				{
-					InvokeUi(_overlay.Hide);
+					HideOverlay();
 					return;
 				}
 				var combat = Core.Game.IsBattlegroundsCombatPhase;
@@ -131,20 +144,30 @@ namespace OpponentMemory
 				if(_wasCombat == true && !combat)
 					BeginActiveCombatCompletion(false);
 				if(_tracker.ActiveCombatOpponentPlayerId is > 0 && _tracker.ActiveCombatRound is > 0 && round > _tracker.ActiveCombatRound.Value)
-					BeginActiveCombatCompletion(true);
+					BeginActiveCombatCompletion(CombatResultTracker.ShouldMarkRoundAdvanceInterrupted(_tracker.ActiveCombatRound.Value, round));
+				if(_combatCompletionGate.IsPending
+					&& _wasCombat == false
+					&& combat
+					&& !_combatCompletionGate.WasInterrupted
+					&& _tracker.ActiveCombatRound == round
+					&& !HasActiveCombatCompletionEvidence(round))
+				{
+					_tracker.AbandonCombat();
+					ClearActiveCombatRuntimeState();
+				}
 				if(_combatCompletionGate.IsPending)
-					TryFinalizeActiveCombat(round);
+					TryFinalizeActiveCombat(round, settings);
 				if(!_combatCompletionGate.IsPending && combat)
 				{
 					if(_tracker.ActiveCombatOpponentPlayerId == null)
 					{
-						var scheduledIsGhost = GetScheduledGhostStatus(round, scheduled, true);
+						var hasEarlyDamage = scheduled is > 0 && _combatResultTracker.HasEarlyDamageFor(round, scheduled.Value);
+						var scheduledIsGhost = GetScheduledGhostStatus(round, scheduled, !hasEarlyDamage);
 						_tracker.Schedule(round, scheduled, scheduledIsGhost);
 						if(_tracker.StartCombat(round) && _tracker.ActiveCombatOpponentPlayerId is > 0)
 						{
 							var localPlayerId = _resolver.GetLocalPlayerId();
 							var opponentPlayerId = _tracker.ActiveCombatOpponentPlayerId.Value;
-							Volatile.Write(ref _activeCombatOpponentId, opponentPlayerId);
 							_combatCompletionGate.Reset();
 							_localPlayerIdAtCombatStart = localPlayerId;
 							_combatResultTracker.StartCombat(
@@ -152,11 +175,13 @@ namespace OpponentMemory
 								opponentPlayerId,
 								_resolver.GetHeroDurability(localPlayerId),
 								_resolver.GetHeroDurability(opponentPlayerId),
-								_tracker.ActiveCombatWasGhost);
+								_tracker.ActiveCombatWasGhost,
+								round);
 							_restoredStateAtCombatStart = _resolver.HasRestoredGameState();
 							_clientHandleAtCombatStart = _resolver.GetClientHandle();
 							_gameStartGenerationAtCombatStart = Volatile.Read(ref _gameStartGeneration);
 							_playerTurnStartGenerationAtCombatStart = Volatile.Read(ref _playerTurnStartGeneration);
+							Volatile.Write(ref _activeCombatOpponentId, opponentPlayerId);
 						}
 					}
 				}
@@ -166,28 +191,37 @@ namespace OpponentMemory
 				var nowUtc = DateTime.UtcNow;
 				var players = _resolver.GetLeaderboardPlayers();
 				var leaderboardReady = _leaderboardReadiness.IsReady(players, _resolver.RequiresEightPlayerLeaderboard(), nowUtc);
-				if(leaderboardReady && _pulseTracker.Update(players, round, combat, _settings.PulseOnTavernTierUpgrade, _settings.TavernTierPulseDurationSeconds, nowUtc))
-					_forceOverlayRefresh = true;
-				if(_settings.HideOverlayWhenHearthstoneIsNotFocused && !User32.IsHearthstoneInForeground())
+				if(leaderboardReady && _pulseTracker.Update(players, round, combat, settings.PulseOnTavernTierUpgrade, settings.TavernTierPulseDurationSeconds, nowUtc))
+					RequestOverlayRefresh();
+				if(settings.HideOverlayWhenHearthstoneIsNotFocused && !User32.IsHearthstoneInForeground())
 				{
 					if(!_overlayHiddenForBackground)
-						InvokeUi(_overlay.Hide);
+						HideOverlay();
 					_overlayHiddenForBackground = true;
 					return;
 				}
 				if(_overlayHiddenForBackground)
 				{
 					_overlayHiddenForBackground = false;
-					_forceOverlayRefresh = true;
+					RequestOverlayRefresh();
 				}
-				if(_forceOverlayRefresh || _overlayRefresh.ElapsedMilliseconds >= OverlayRefreshIntervalMs)
+				if(ConsumeOverlayRefresh() || _overlayRefresh.ElapsedMilliseconds >= OverlayRefreshIntervalMs)
 				{
-					_forceOverlayRefresh = false;
 					_overlayRefresh.Restart();
 					if(leaderboardReady)
-						InvokeUi(() => _overlay.Update(players, _tracker, _pulseTracker, _lastCombatOutcome, _lastCombatDamage, _settings, scheduled, nowUtc));
+					{
+						var snapshots = BuildOverlaySnapshots(players, scheduled, settings, nowUtc);
+						var outcome = _lastCombatOutcome;
+						var damage = _lastCombatDamage;
+						_overlayHidden = false;
+						InvokeUi(() =>
+						{
+							if(_loaded)
+								_overlay.Update(snapshots, outcome, damage, settings);
+						});
+					}
 					else
-						InvokeUi(_overlay.Hide);
+						HideOverlay();
 				}
 			}
 			catch(Exception ex)
@@ -197,7 +231,7 @@ namespace OpponentMemory
 					_lastUpdateErrorLog = DateTime.UtcNow;
 					PluginLogger.Warn("Update failed: " + ex);
 				}
-				InvokeUi(_overlay.Hide);
+				HideOverlay(force: true);
 			}
 		}
 
@@ -207,7 +241,24 @@ namespace OpponentMemory
 				_combatCompletionGate.Begin(interrupted);
 		}
 
-		private bool TryFinalizeActiveCombat(int round)
+		private bool HasActiveCombatCompletionEvidence(int round)
+		{
+			var stateRestoredDuringCombat = CombatResultTracker.WasStateRestoredDuringCombat(
+				_restoredStateAtCombatStart,
+				_resolver.HasRestoredGameState(),
+				_clientHandleAtCombatStart,
+				_resolver.GetClientHandle(),
+				_gameStartGenerationAtCombatStart,
+				Volatile.Read(ref _gameStartGeneration));
+			var roundAdvanced = _tracker.ActiveCombatRound is > 0 && round > _tracker.ActiveCombatRound.Value;
+			return CombatResultTracker.HasCombatCompletionEvidence(
+				_playerTurnStartGenerationAtCombatStart,
+				Volatile.Read(ref _playerTurnStartGeneration),
+				stateRestoredDuringCombat,
+				roundAdvanced);
+		}
+
+		private bool TryFinalizeActiveCombat(int round, OpponentMemorySettings settings)
 		{
 			if(_tracker.ActiveCombatOpponentPlayerId is not > 0)
 			{
@@ -243,7 +294,7 @@ namespace OpponentMemory
 			{
 				_tracker.AbandonCombat();
 				ClearActiveCombatRuntimeState();
-				_forceOverlayRefresh = true;
+				RequestOverlayRefresh();
 				PluginLogger.Info("Ignored an unconfirmed combat phase transition.");
 				return false;
 			}
@@ -255,14 +306,14 @@ namespace OpponentMemory
 				opponentDurability,
 				_combatCompletionGate.WasInterrupted && _resolver.DidPlayerWinLastCombat(localPlayerId),
 				completionStateReady && resultStateReady);
-			var countEncounter = _settings.CountGhostEncounters || !_tracker.ActiveCombatWasGhost;
+			var countEncounter = settings.CountGhostEncounters || !_tracker.ActiveCombatWasGhost;
 			if(_tracker.CompleteCombat(countEncounter))
 			{
 				_lastCombatOutcome = completedCombat.Outcome;
 				_lastCombatDamage = completedCombat.ExactDamage;
 			}
 			ClearActiveCombatRuntimeState();
-			_forceOverlayRefresh = true;
+			RequestOverlayRefresh();
 			return true;
 		}
 
@@ -295,21 +346,88 @@ namespace OpponentMemory
 
 		internal void HandleEntityWillTakeDamage(PredamageInfo info)
 		{
-			if(!_loaded || info?.Entity == null || !info.Entity.IsHero)
-				return;
-			var opponentPlayerId = Volatile.Read(ref _activeCombatOpponentId);
-			if(opponentPlayerId <= 0)
+			if(!_loaded || info?.Entity == null || !info.Entity.IsHero || info.Value <= 0)
 				return;
 			var game = Core.Game;
-			if(game == null || !game.IsBattlegroundsSoloMatch || game.IsBattlegroundsDuosMatch || (!game.IsBattlegroundsCombatPhase && !_combatCompletionGate.IsPending) || game.Player.Id <= 0)
+			if(game == null || !game.IsBattlegroundsSoloMatch || game.IsBattlegroundsDuosMatch || !game.IsBattlegroundsCombatPhase || game.Player.Id <= 0)
 				return;
 			var localPlayerId = _resolver.GetLocalPlayerId();
 			var entityPlayerId = info.Entity.GetTag(GameTag.PLAYER_ID);
+			var controlledByLocalPlayer = info.Entity.IsControlledBy(game.Player.Id);
 			var opponentControllerId = game.Opponent.Id;
-			if(entityPlayerId == localPlayerId || info.Entity.IsControlledBy(game.Player.Id))
-				_combatResultTracker.RecordHeroDamage(localPlayerId, info.Value);
-			else if(entityPlayerId == opponentPlayerId || opponentControllerId > 0 && (entityPlayerId == opponentControllerId || info.Entity.IsControlledBy(opponentControllerId)))
-				_combatResultTracker.RecordHeroDamage(opponentPlayerId, info.Value);
+			var controlledByOpponent = opponentControllerId > 0 && info.Entity.IsControlledBy(opponentControllerId);
+			var activeOpponentPlayerId = Volatile.Read(ref _activeCombatOpponentId);
+			if(activeOpponentPlayerId > 0)
+			{
+				var damagedPlayerId = CombatResultTracker.ResolveDamagedCombatPlayerId(
+					entityPlayerId,
+					controlledByLocalPlayer,
+					controlledByOpponent,
+					localPlayerId,
+					activeOpponentPlayerId);
+				if(damagedPlayerId.HasValue)
+					_combatResultTracker.RecordHeroDamage(damagedPlayerId.Value, info.Value);
+				return;
+			}
+
+			var round = _resolver.GetRound();
+			var scheduledOpponentId = _resolver.GetScheduledOpponentPlayerId() ?? 0;
+			if(round <= 0 || scheduledOpponentId <= 0)
+				return;
+			var earlyDamagedPlayerId = CombatResultTracker.ResolveDamagedCombatPlayerId(
+				entityPlayerId,
+				controlledByLocalPlayer,
+				controlledByOpponent,
+				localPlayerId,
+				scheduledOpponentId);
+			if(earlyDamagedPlayerId.HasValue)
+				_combatResultTracker.RecordEarlyHeroDamage(round, scheduledOpponentId, earlyDamagedPlayerId.Value, info.Value);
+		}
+
+		private OverlayPlayerSnapshot[] BuildOverlaySnapshots(
+			IReadOnlyList<LeaderboardPlayer> players,
+			int? scheduledOpponentId,
+			OpponentMemorySettings settings,
+			DateTime nowUtc)
+		{
+			var snapshots = new OverlayPlayerSnapshot[players.Count];
+			var lastOpponentId = _tracker.LastCompletedOpponentPlayerId;
+			for(var index = 0; index < players.Count; index++)
+			{
+				var player = players[index];
+				var isPulsing = !player.IsLocalPlayer && settings.PulseOnTavernTierUpgrade && _pulseTracker.IsPulsing(player.PlayerId, nowUtc);
+				snapshots[index] = new OverlayPlayerSnapshot(
+					player.PlayerId,
+					player.LeaderboardPlace,
+					player.IsLocalPlayer,
+					player.TavernTier,
+					_tracker.GetCount(player.PlayerId),
+					player.PlayerId == lastOpponentId,
+					player.PlayerId == scheduledOpponentId,
+					isPulsing);
+			}
+			return snapshots;
+		}
+
+		private void HideOverlay(bool force = false)
+		{
+			if(!force && _overlayHidden)
+				return;
+			_overlayHidden = true;
+			InvokeUi(_hideOverlayAction);
+		}
+
+		private void RequestOverlayRefresh() => Volatile.Write(ref _forceOverlayRefresh, 1);
+		private bool ConsumeOverlayRefresh() => Interlocked.Exchange(ref _forceOverlayRefresh, 0) != 0;
+
+		private static Version ResolvePluginVersion()
+		{
+			var version = typeof(OpponentMemoryPlugin).Assembly.GetName().Version;
+			if(version == null)
+				return new Version(1, 8, 5);
+			return version.Revision > 0
+				? new Version(version.Major, version.Minor, Math.Max(0, version.Build), version.Revision)
+				: new Version(version.Major, version.Minor, Math.Max(0, version.Build));
 		}
 
 		private bool GetScheduledGhostStatus(int round, int? playerId, bool forceRefresh)
@@ -393,7 +511,7 @@ namespace OpponentMemory
 			_pulseTracker.Reset();
 			_matchIdentityRecovery.Reset();
 			ResetGhostStatusCache();
-			_forceOverlayRefresh = true;
+			RequestOverlayRefresh();
 			PluginLogger.Info("New match state initialized.");
 		}
 
@@ -427,9 +545,14 @@ namespace OpponentMemory
 		{
 			var root = new MenuItem { Header = "Opponent Memory" };
 			_enabledMenuItem = new MenuItem { Header = "Enabled", IsCheckable = true, IsChecked = _settings.Enabled };
-			_enabledMenuItem.Click += (_, __) => { _settings.Enabled = _enabledMenuItem.IsChecked; _settings.Save(); _forceOverlayRefresh = true; };
+			_enabledMenuItem.Click += (_, __) =>
+			{
+				var updated = _settings.Clone();
+				updated.Enabled = _enabledMenuItem.IsChecked;
+				ApplySettings(updated);
+			};
 			var settings = new MenuItem { Header = "Settings" }; settings.Click += (_, __) => ShowSettings();
-			var reset = new MenuItem { Header = "Reset settings" }; reset.Click += (_, __) => { _settings.CopyFrom(OpponentMemorySettings.CreateDefaults()); _settings.Save(); SyncMenuState(); _forceOverlayRefresh = true; };
+			var reset = new MenuItem { Header = "Reset settings" }; reset.Click += (_, __) => ApplySettings(OpponentMemorySettings.CreateDefaults());
 			root.Items.Add(_enabledMenuItem); root.Items.Add(settings); root.Items.Add(reset);
 			return root;
 		}
@@ -447,10 +570,14 @@ namespace OpponentMemory
 			_settingsWindow.Show();
 		});
 
-		private void ApplySettings()
+		private void ApplySettings(OpponentMemorySettings updated)
 		{
+			var normalized = updated.Clone();
+			normalized.Save();
+			_settings = normalized;
 			SyncMenuState();
-			_forceOverlayRefresh = true;
+			_settingsWindow?.ReloadFrom(normalized);
+			RequestOverlayRefresh();
 		}
 
 		private void SyncMenuState()

@@ -59,13 +59,23 @@ namespace OpponentMemory
 				var trimmedToken = token?.Trim();
 				if(!string.IsNullOrWhiteSpace(trimmedToken))
 					request.Headers.TryAddWithoutValidation("Authorization", "Bearer " + trimmedToken);
-				using(var response = await HttpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken))
+				using(var response = await HttpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false))
 				{
 					response.EnsureSuccessStatusCode();
-					using(var stream = await response.Content.ReadAsStreamAsync())
+					using(var stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
+					using(cancellationToken.Register(() => response.Dispose()))
 					{
-						var serializer = new DataContractJsonSerializer(typeof(LatestReleaseResponse));
-						var release = serializer.ReadObject(stream) as LatestReleaseResponse;
+						LatestReleaseResponse? release;
+						try
+						{
+							var serializer = new DataContractJsonSerializer(typeof(LatestReleaseResponse));
+							release = serializer.ReadObject(stream) as LatestReleaseResponse;
+						}
+						catch(Exception) when (cancellationToken.IsCancellationRequested)
+						{
+							cancellationToken.ThrowIfCancellationRequested();
+							throw;
+						}
 						var tagName = release?.TagName;
 						if(string.IsNullOrWhiteSpace(tagName))
 							throw new FormatException("The release response does not contain a version tag.");

@@ -50,6 +50,7 @@ namespace OpponentMemory
 
 		public void Normalize()
 		{
+			if(!Enum.IsDefined(typeof(CounterSide), CounterSide)) CounterSide = CounterSide.Left;
 			if(string.IsNullOrWhiteSpace(TierBackgroundColor)) TierBackgroundColor = "#68236F";
 			if(!Enum.IsDefined(typeof(TavernTierStyle), TierStyle)) TierStyle = TavernTierStyle.Shield;
 			TavernTierPulseDurationSeconds = Clamp(TavernTierPulseDurationSeconds, .5, 10, 3);
@@ -159,8 +160,6 @@ namespace OpponentMemory
 					if(File.Exists(path))
 					{
 						var backupPath = path + ".bak";
-						if(File.Exists(backupPath))
-							File.Delete(backupPath);
 						File.Replace(tempPath, path, backupPath, true);
 					}
 					else
@@ -177,6 +176,14 @@ namespace OpponentMemory
 					catch { }
 				}
 			}
+		}
+
+		public OpponentMemorySettings Clone()
+		{
+			var clone = new OpponentMemorySettings();
+			clone.CopyFrom(this);
+			clone.Normalize();
+			return clone;
 		}
 
 		public static OpponentMemorySettings CreateDefaults() => new OpponentMemorySettings();

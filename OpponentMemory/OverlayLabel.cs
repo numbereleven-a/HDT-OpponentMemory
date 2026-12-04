@@ -7,17 +7,24 @@ namespace OpponentMemory
 {
 	internal sealed class OverlayLabel : FrameworkElement
 	{
-		private static readonly Brush OutlineBrush = FrozenBrush(Color.FromArgb(225, 0, 0, 0));
-		private static readonly Brush ShadowBrush = FrozenBrush(Color.FromArgb(105, 0, 0, 0));
-		private static readonly Brush BadgeBackgroundBrush = FrozenBrush(Color.FromArgb(178, 9, 12, 17));
-		private static readonly Brush BadgeShadowBrush = FrozenBrush(Color.FromArgb(90, 0, 0, 0));
+		private static readonly Color OutlineColor = Color.FromArgb(225, 0, 0, 0);
+		private static readonly Color ShadowColor = Color.FromArgb(105, 0, 0, 0);
+		private static readonly Color BadgeBackgroundColor = Color.FromArgb(178, 9, 12, 17);
+		private static readonly Color BadgeShadowColor = Color.FromArgb(90, 0, 0, 0);
+		private static readonly TranslateTransform ShadowTransform = FrozenTransform(0, 1.25);
 		private string _text = "";
 		private FontFamily _fontFamily = new FontFamily("Segoe UI");
 		private double _fontSize = 22;
 		private FontWeight _fontWeight = FontWeights.Bold;
 		private Brush _foreground = Brushes.White;
 		private Brush _background = Brushes.Transparent;
-		private Brush _badgeBorderBrush = Brushes.White;
+		private Brush _shadowBrush = FrozenBrush(ShadowColor, 1);
+		private Brush _badgeBackgroundBrush = FrozenBrush(BadgeBackgroundColor, 1);
+		private Brush _badgeShadowBrush = FrozenBrush(BadgeShadowColor, 1);
+		private Pen _outlinePen = FrozenPen(FrozenBrush(OutlineColor, 1), 1.65);
+		private Pen _shadowPen = FrozenPen(FrozenBrush(ShadowColor, 1), 3.85);
+		private Pen _badgeOutlinePen = FrozenPen(FrozenBrush(OutlineColor, 1), .65);
+		private Pen _badgeBorderPen = FrozenPen(CreateBadgeBorderBrush(Brushes.White), 1);
 		private OverlayTextStyle _style;
 		private FormattedText? _formattedText;
 
@@ -59,12 +66,20 @@ namespace OpponentMemory
 			if(textFormatChanged)
 			{
 				_formattedText = null;
-				_badgeBorderBrush = CreateBadgeBorderBrush(foreground);
+				UpdateEffectResources();
 			}
 			if(measureChanged)
 				InvalidateMeasure();
 			if(renderChanged)
 				InvalidateVisual();
+		}
+
+		protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
+		{
+			base.OnDpiChanged(oldDpi, newDpi);
+			_formattedText = null;
+			InvalidateMeasure();
+			InvalidateVisual();
 		}
 
 		protected override Size MeasureOverride(Size availableSize)
@@ -93,20 +108,21 @@ namespace OpponentMemory
 					break;
 				default:
 					DrawConfiguredBackground(drawingContext, 0);
-					drawingContext.DrawText(text, origin);
+					if(_foreground.Opacity > .001)
+						drawingContext.DrawText(text, origin);
 					break;
 			}
 		}
 
 		private void DrawOutlinedText(DrawingContext drawingContext, FormattedText text, Point origin)
 		{
+			if(_foreground.Opacity <= .001)
+				return;
 			var geometry = text.BuildGeometry(origin);
-			var outlineWidth = Math.Max(1.2, Math.Min(2.4, _fontSize * .075));
-			var shadowWidth = outlineWidth + 2.2;
-			drawingContext.PushTransform(new TranslateTransform(0, 1.25));
-			drawingContext.DrawGeometry(ShadowBrush, new Pen(ShadowBrush, shadowWidth), geometry);
+			drawingContext.PushTransform(ShadowTransform);
+			drawingContext.DrawGeometry(_shadowBrush, _shadowPen, geometry);
 			drawingContext.Pop();
-			drawingContext.DrawGeometry(_foreground, new Pen(OutlineBrush, outlineWidth), geometry);
+			drawingContext.DrawGeometry(null, _outlinePen, geometry);
 			drawingContext.DrawGeometry(_foreground, null, geometry);
 		}
 
@@ -114,13 +130,22 @@ namespace OpponentMemory
 		{
 			var radius = Math.Max(4, Math.Min(7, _fontSize * .22));
 			var bounds = new Rect(0, 0, ActualWidth, ActualHeight);
-			var shadowBounds = new Rect(0, 1.25, ActualWidth, ActualHeight);
-			drawingContext.DrawRoundedRectangle(BadgeShadowBrush, null, shadowBounds, radius, radius);
-			var background = IsVisibleBrush(_background) ? _background : BadgeBackgroundBrush;
-			drawingContext.DrawRoundedRectangle(background, new Pen(_badgeBorderBrush, 1), bounds, radius, radius);
-
+			var hasCustomBackground = IsVisibleBrush(_background);
+			var hasVisibleText = _foreground.Opacity > .001;
+			if(hasCustomBackground || hasVisibleText)
+			{
+				if(hasVisibleText)
+				{
+					var shadowBounds = new Rect(0, 1.25, ActualWidth, ActualHeight);
+					drawingContext.DrawRoundedRectangle(_badgeShadowBrush, null, shadowBounds, radius, radius);
+				}
+				var background = hasCustomBackground ? _background : _badgeBackgroundBrush;
+				drawingContext.DrawRoundedRectangle(background, hasVisibleText ? _badgeBorderPen : null, bounds, radius, radius);
+			}
+			if(!hasVisibleText)
+				return;
 			var geometry = text.BuildGeometry(origin);
-			drawingContext.DrawGeometry(_foreground, new Pen(OutlineBrush, .65), geometry);
+			drawingContext.DrawGeometry(null, _badgeOutlinePen, geometry);
 			drawingContext.DrawGeometry(_foreground, null, geometry);
 		}
 
@@ -129,6 +154,21 @@ namespace OpponentMemory
 			if(!IsVisibleBrush(_background))
 				return;
 			drawingContext.DrawRoundedRectangle(_background, null, new Rect(0, 0, ActualWidth, ActualHeight), radius, radius);
+		}
+
+		private void UpdateEffectResources()
+		{
+			var textOpacity = Math.Max(0, Math.Min(1, _foreground.Opacity));
+			var outlineWidth = Math.Max(1.2, Math.Min(2.4, _fontSize * .075));
+			var shadowWidth = outlineWidth + 2.2;
+			var outlineBrush = FrozenBrush(OutlineColor, textOpacity);
+			_shadowBrush = FrozenBrush(ShadowColor, textOpacity);
+			_badgeBackgroundBrush = FrozenBrush(BadgeBackgroundColor, textOpacity);
+			_badgeShadowBrush = FrozenBrush(BadgeShadowColor, textOpacity);
+			_outlinePen = FrozenPen(outlineBrush, outlineWidth);
+			_shadowPen = FrozenPen(_shadowBrush, shadowWidth);
+			_badgeOutlinePen = FrozenPen(outlineBrush, .65);
+			_badgeBorderPen = FrozenPen(CreateBadgeBorderBrush(_foreground), 1);
 		}
 
 		private FormattedText GetFormattedText()
@@ -169,11 +209,25 @@ namespace OpponentMemory
 		private static bool IsVisibleBrush(Brush brush)
 			=> brush.Opacity > .001 && (!(brush is SolidColorBrush solid) || solid.Color.A > 0);
 
-		private static Brush FrozenBrush(Color color)
+		private static Brush FrozenBrush(Color color, double opacity)
 		{
-			var brush = new SolidColorBrush(color);
+			var brush = new SolidColorBrush(color) { Opacity = Math.Max(0, Math.Min(1, opacity)) };
 			brush.Freeze();
 			return brush;
+		}
+
+		private static Pen FrozenPen(Brush brush, double thickness)
+		{
+			var pen = new Pen(brush, thickness);
+			pen.Freeze();
+			return pen;
+		}
+
+		private static TranslateTransform FrozenTransform(double offsetX, double offsetY)
+		{
+			var transform = new TranslateTransform(offsetX, offsetY);
+			transform.Freeze();
+			return transform;
 		}
 	}
 }

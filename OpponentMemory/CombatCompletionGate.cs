@@ -16,15 +16,16 @@ namespace OpponentMemory
 		private static readonly TimeSpan CompletionStateTimeout = TimeSpan.FromSeconds(10);
 		private DateTime? _supportedSinceUtc;
 		private DateTime? _stableSinceUtc;
+		private volatile bool _isPending;
 
-		public bool IsPending { get; private set; }
+		public bool IsPending => _isPending;
 		public bool WasInterrupted { get; private set; }
 
 		public void Begin(bool interrupted)
 		{
-			if(!IsPending)
+			if(!_isPending)
 			{
-				IsPending = true;
+				_isPending = true;
 				_supportedSinceUtc = null;
 			}
 			WasInterrupted |= interrupted;
@@ -77,7 +78,7 @@ namespace OpponentMemory
 
 		public void Reset()
 		{
-			IsPending = false;
+			_isPending = false;
 			WasInterrupted = false;
 			_supportedSinceUtc = null;
 			_stableSinceUtc = null;

@@ -67,6 +67,9 @@ namespace OpponentMemory.Tests
 			InterruptedStateDoesNotLeakIntoTheNextCombat();
 			CombatCompletionRequiresPositiveEvidence();
 			RoundAdvanceCompletesInterruptedCombatWithoutMenuOrTurnStart();
+			NormalRoundAdvancePreservesRecordedDamage();
+			EarlyCombatDamageIsAdoptedAtCombatStart();
+			OtherLobbyOpponentDamageIsIgnored();
 			UnconfirmedCombatTransitionIsAbandoned();
 			AbandonedCombatDoesNotMoveEncounterData();
 			ReleaseVersionsAreNormalized();
@@ -219,7 +222,7 @@ namespace OpponentMemory.Tests
 
 		private static void SettingsAreClamped()
 		{
-			var settings = new OpponentMemorySettings { Scale = 9, TextOpacity = -1, FontSize = double.NaN, TextStyle = (OverlayTextStyle)99, TierBackgroundColor = "  ", TavernTierPulseDurationSeconds = 99 }; settings.Normalize();
+			var settings = new OpponentMemorySettings { Scale = 9, TextOpacity = -1, FontSize = double.NaN, CounterSide = (CounterSide)99, TextStyle = (OverlayTextStyle)99, TierBackgroundColor = "  ", TavernTierPulseDurationSeconds = 99 }; settings.Normalize();
 			Equal(1d, settings.Scale, "scale fallback"); Equal(100d, settings.TextOpacity, "opacity fallback"); Equal(22d, settings.FontSize, "font fallback"); Equal(OverlayTextStyle.Outlined, settings.TextStyle, "outlined text is the default fallback"); Equal("#68236F", settings.TierBackgroundColor, "tier background defaults to purple"); True(settings.PulseOnTavernTierUpgrade, "tier pulse enabled by default"); True(settings.StrongTavernTierPulse, "strong tier pulse enabled by default"); Equal(3d, settings.TavernTierPulseDurationSeconds, "tier pulse duration defaults to 3 seconds"); False(settings.ShowEncounterCounts, "counts hidden by default"); True(settings.ShowLastCombatDamage, "damage visible by default"); Equal(CounterSide.Left, settings.CounterSide, "tier badges default to the left"); Equal(TavernTierStyle.Shield, settings.TierStyle, "shields are the default tier style"); True(settings.HighlightLastOpponent, "highlight visible by default"); False(settings.ColorLastOpponentByCombatResult, "result coloring is opt-in"); True(settings.HideOverlayWhenHearthstoneIsNotFocused, "overlay hides outside Hearthstone by default"); Equal("Blue", settings.WinTextColor, "default win color"); Equal("Red", settings.LossTextColor, "default loss color"); Equal("Yellow", settings.DrawTextColor, "default draw color");
 			var copy = new OpponentMemorySettings(); copy.CopyFrom(new OpponentMemorySettings { HideOverlayWhenHearthstoneIsNotFocused = false, TierBackgroundColor = "#112233" }); False(copy.HideOverlayWhenHearthstoneIsNotFocused, "focus setting is copied"); Equal("#112233", copy.TierBackgroundColor, "tier background color is copied");
 		}
@@ -303,6 +306,14 @@ namespace OpponentMemory.Tests
 			False(readiness.IsReady(players, false, now), "partial lobby starts stabilization");
 			False(readiness.IsReady(players, false, now.AddMilliseconds(900)), "partial lobby is not ready too early");
 			True(readiness.IsReady(players, false, now.AddSeconds(1)), "stable partial lobby becomes ready");
+			var reordered = new List<LeaderboardPlayer>
+			{
+				new LeaderboardPlayer(2, 1, false, false),
+				new LeaderboardPlayer(1, 2, true, false),
+				new LeaderboardPlayer(4, 3, false, false),
+				new LeaderboardPlayer(3, 4, false, false)
+			};
+			True(readiness.IsReady(reordered, false, now.AddSeconds(1.2)), "reordering after stabilization keeps partial lobby ready");
 			var duplicatePlaces = new List<LeaderboardPlayer> { new LeaderboardPlayer(1, 1, true, false), new LeaderboardPlayer(2, 1, false, false) };
 			False(readiness.IsReady(duplicatePlaces, false, now.AddSeconds(2)), "duplicate places are rejected");
 		}
@@ -630,6 +641,47 @@ namespace OpponentMemory.Tests
 			True(tracker.CompleteCombat(true), "previous round is counted once");
 			tracker.Schedule(6, 3);
 			True(tracker.StartCombat(6), "next combat round can start after previous combat finalizes");
+		}
+
+		private static void NormalRoundAdvancePreservesRecordedDamage()
+		{
+			False(CombatResultTracker.ShouldMarkRoundAdvanceInterrupted(5, 6), "next round transition is not an interruption");
+			True(CombatResultTracker.ShouldMarkRoundAdvanceInterrupted(5, 7), "skipping a round is treated as an interruption");
+			var now = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+			var gate = new CombatCompletionGate();
+			var tracker = new CombatResultTracker();
+			tracker.StartCombat(1, 2, 30, 30, false, 5);
+			tracker.RecordHeroDamage(2, 9);
+			gate.Begin(CombatResultTracker.ShouldMarkRoundAdvanceInterrupted(5, 6));
+			False(gate.WasInterrupted, "normal round advance does not mark combat interrupted");
+			False(gate.CanFinalize(now, true, true, true), "finalization waits for result delay");
+			True(gate.CanFinalize(now.AddMilliseconds(100), true, true, true), "combat finalizes after result delay");
+			if(gate.WasInterrupted)
+				tracker.DiscardRecordedDamage();
+			var result = tracker.CompleteCombatWithDamage(2, 30, 30, false, true);
+			Equal(CombatOutcome.Win, result.Outcome, "recorded win survives normal round advance");
+			Equal<int?>(9, result.ExactDamage, "recorded 9 damage is not replaced by 0 draw");
+		}
+
+		private static void EarlyCombatDamageIsAdoptedAtCombatStart()
+		{
+			var tracker = new CombatResultTracker();
+			tracker.RecordEarlyHeroDamage(4, 2, 2, 9);
+			True(tracker.HasEarlyDamageFor(4, 2), "early combat damage is buffered for the matching round and opponent");
+			False(tracker.HasEarlyDamageFor(5, 2), "early damage does not match another round");
+			tracker.StartCombat(1, 2, 30, 21, false, 4);
+			var result = tracker.CompleteCombatWithDamage(2, 30, 21, false, true);
+			Equal(CombatOutcome.Win, result.Outcome, "early damage preserves win even when starting durability was already updated");
+			Equal<int?>(9, result.ExactDamage, "early damage value is preserved");
+		}
+
+		private static void OtherLobbyOpponentDamageIsIgnored()
+		{
+			Equal<int?>(null, CombatResultTracker.ResolveDamagedCombatPlayerId(5, false, true, 1, 2), "another lobby opponent controlled by AI is ignored");
+			Equal<int?>(null, CombatResultTracker.ResolveDamagedCombatPlayerId(2, false, true, 1, 5), "controller-like player id does not match a different combat opponent");
+			Equal<int?>(2, CombatResultTracker.ResolveDamagedCombatPlayerId(2, false, true, 1, 2), "matching opponent player id is accepted");
+			Equal<int?>(2, CombatResultTracker.ResolveDamagedCombatPlayerId(0, false, true, 1, 2), "combat clone without player id falls back to opponent controller");
+			Equal<int?>(1, CombatResultTracker.ResolveDamagedCombatPlayerId(0, true, false, 1, 2), "local combat clone without player id falls back to local controller");
 		}
 
 		private static void UnconfirmedCombatTransitionIsAbandoned()

@@ -13,8 +13,7 @@ namespace OpponentMemory
 {
 	internal sealed class SettingsWindow : Window
 	{
-		private readonly OpponentMemorySettings _settings;
-		private readonly Action _apply;
+		private readonly Action<OpponentMemorySettings> _apply;
 		private readonly Version _installedVersion;
 		private OpponentMemorySettings _draft;
 		private CheckBox _enabled = null!, _counts = null!, _damage = null!, _highlight = null!, _resultColors = null!, _resultColorsInColors = null!, _zeros = null!, _ghosts = null!, _hideWhenUnfocused = null!, _bold = null!;
@@ -32,12 +31,11 @@ namespace OpponentMemory
 		private ComboBox _tierBackground = null!;
 		private Slider _infoSize = null!, _infoSpacing = null!, _tierPulseDuration = null!;
 
-		public SettingsWindow(OpponentMemorySettings settings, Action apply, Version installedVersion)
+		public SettingsWindow(OpponentMemorySettings settings, Action<OpponentMemorySettings> apply, Version installedVersion)
 		{
-			_settings = settings;
 			_apply = apply;
 			_installedVersion = installedVersion;
-			_draft = Clone(settings);
+			_draft = settings.Clone();
 			Title = "Opponent Memory settings";
 			Width = 440;
 			Height = 610;
@@ -50,6 +48,14 @@ namespace OpponentMemory
 				_windowClosed = true;
 				_updateCancellation?.Cancel();
 			};
+		}
+
+		public void ReloadFrom(OpponentMemorySettings settings)
+		{
+			if(_windowClosed)
+				return;
+			_draft = settings.Clone();
+			Populate();
 		}
 
 		private UIElement BuildContent()
@@ -177,11 +183,13 @@ namespace OpponentMemory
 			try
 			{
 				repository = VersionChecker.ValidateRepository(repository);
-				Process.Start(new ProcessStartInfo
+				using(Process.Start(new ProcessStartInfo
 				{
 					FileName = "https://github.com/" + repository + "/releases/latest",
 					UseShellExecute = true
-				});
+				}))
+				{
+				}
 			}
 			catch(Exception ex)
 			{
@@ -281,7 +289,7 @@ namespace OpponentMemory
 			_draft.StrongTavernTierPulse = _strongTierPulse.IsChecked == true;
 			_draft.TavernTierPulseDurationSeconds = _tierPulseDuration.Value;
 			_draft.TierStyle = _tierStyle.SelectedItem is TavernTierStyle style ? style : TavernTierStyle.Shield;
-			_draft.TierBackgroundColor = ColorValue(_tierBackground);
+			_draft.TierBackgroundColor = ColorValue(_tierBackground, allowTransparentFallback: false);
 			_draft.OpponentInfoSize = _infoSize.Value;
 			_draft.OpponentInfoSpacing = _infoSpacing.Value;
 			_draft.Enabled = _enabled.IsChecked == true;
@@ -291,8 +299,9 @@ namespace OpponentMemory
 			_draft.ShowZeroValues = _zeros.IsChecked == true; _draft.CountGhostEncounters = _ghosts.IsChecked == true; _draft.HideOverlayWhenHearthstoneIsNotFocused = _hideWhenUnfocused.IsChecked == true;
 			_draft.HorizontalOffset = _horizontal.Value; _draft.PerRowHorizontalOffset = _perRowHorizontal.Value; _draft.VerticalOffset = _vertical.Value; _draft.NextOpponentExtraOffset = _nextOffset.Value;
 			_draft.Scale = _scale.Value / 100d; _draft.TextStyle = SelectedTextStyle(_textStyle); _draft.FontSize = _fontSize.Value; _draft.TextOpacity = _textOpacity.Value; _draft.BackgroundOpacity = _backgroundOpacity.Value;
-			_draft.FontFamily = _font.Text; _draft.BoldText = _bold.IsChecked == true; _draft.NormalTextColor = ColorValue(_normal); _draft.LastOpponentTextColor = ColorValue(_last); _draft.WinTextColor = ColorValue(_win); _draft.LossTextColor = ColorValue(_loss); _draft.DrawTextColor = ColorValue(_draw); _draft.BackgroundColor = ColorValue(_background);
-			_draft.Normalize(); _settings.CopyFrom(_draft); _settings.Save(); _apply();
+			_draft.FontFamily = _font.Text; _draft.BoldText = _bold.IsChecked == true; _draft.NormalTextColor = ColorValue(_normal, allowTransparentFallback: false); _draft.LastOpponentTextColor = ColorValue(_last, allowTransparentFallback: false); _draft.WinTextColor = ColorValue(_win, allowTransparentFallback: false); _draft.LossTextColor = ColorValue(_loss, allowTransparentFallback: false); _draft.DrawTextColor = ColorValue(_draw, allowTransparentFallback: false); _draft.BackgroundColor = ColorValue(_background, allowTransparentFallback: true);
+			_draft.Normalize();
+			_apply(_draft.Clone());
 		}
 
 		private void Populate()
@@ -300,21 +309,20 @@ namespace OpponentMemory
 			_tavernTier.IsChecked = _draft.ShowOpponentTavernTier;
 			_pulseOnTierChange.IsChecked = _draft.PulseOnTavernTierUpgrade;
 			_strongTierPulse.IsChecked = _draft.StrongTavernTierPulse;
-			_tierPulseDuration.Value = _draft.TavernTierPulseDurationSeconds;
+			SetSliderValue(_tierPulseDuration, _draft.TavernTierPulseDurationSeconds);
 			UpdateOpponentInfoControls();
 			_tierStyle.SelectedItem = _draft.TierStyle;
 			SelectColor(_tierBackground, _draft.TierBackgroundColor);
-			_infoSize.Value = _draft.OpponentInfoSize;
-			_infoSpacing.Value = _draft.OpponentInfoSpacing;
+			SetSliderValue(_infoSize, _draft.OpponentInfoSize);
+			SetSliderValue(_infoSpacing, _draft.OpponentInfoSpacing);
 			_enabled.IsChecked = _draft.Enabled; _side.SelectedItem = _draft.CounterSide; _counts.IsChecked = _draft.ShowEncounterCounts; _damage.IsChecked = _draft.ShowLastCombatDamage; _highlight.IsChecked = _draft.HighlightLastOpponent; _resultColors.IsChecked = _draft.ColorLastOpponentByCombatResult; _resultColorsInColors.IsChecked = _draft.ColorLastOpponentByCombatResult; _zeros.IsChecked = _draft.ShowZeroValues; _ghosts.IsChecked = _draft.CountGhostEncounters; _hideWhenUnfocused.IsChecked = _draft.HideOverlayWhenHearthstoneIsNotFocused;
-			_textStyle.SelectedItem = TextStyleName(_draft.TextStyle); _horizontal.Value = _draft.HorizontalOffset; _perRowHorizontal.Value = _draft.PerRowHorizontalOffset; _vertical.Value = _draft.VerticalOffset; _nextOffset.Value = _draft.NextOpponentExtraOffset; _scale.Value = _draft.Scale * 100; _fontSize.Value = _draft.FontSize; _textOpacity.Value = _draft.TextOpacity; _backgroundOpacity.Value = _draft.BackgroundOpacity;
+			_textStyle.SelectedItem = TextStyleName(_draft.TextStyle); SetSliderValue(_horizontal, _draft.HorizontalOffset); SetSliderValue(_perRowHorizontal, _draft.PerRowHorizontalOffset); SetSliderValue(_vertical, _draft.VerticalOffset); SetSliderValue(_nextOffset, _draft.NextOpponentExtraOffset); SetSliderValue(_scale, _draft.Scale * 100); SetSliderValue(_fontSize, _draft.FontSize); SetSliderValue(_textOpacity, _draft.TextOpacity); SetSliderValue(_backgroundOpacity, _draft.BackgroundOpacity);
 			_font.Text = _draft.FontFamily; _bold.IsChecked = _draft.BoldText; SelectColor(_normal, _draft.NormalTextColor); SelectColor(_last, _draft.LastOpponentTextColor); SelectColor(_win, _draft.WinTextColor); SelectColor(_loss, _draft.LossTextColor); SelectColor(_draw, _draft.DrawTextColor); SelectColor(_background, _draft.BackgroundColor); UpdateColorControls();
 		}
 
 		private static StackPanel NewPanel() => new StackPanel { Margin = new Thickness(12) };
 		private static void AddLabel(Panel panel, string text) => panel.Children.Add(new TextBlock { Text = text, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 4) });
 		private static CheckBox AddCheck(Panel panel, string label, bool value) { var check = new CheckBox { Content = label, IsChecked = value, Margin = new Thickness(0, 0, 0, 10) }; panel.Children.Add(check); return check; }
-		private static TextBox AddField(Panel panel, string label, string value) { AddLabel(panel, label); var field = new TextBox { Text = value, Margin = new Thickness(0, 0, 0, 10) }; panel.Children.Add(field); return field; }
 		private static ComboBox AddFontPicker(Panel panel, string label, string value)
 		{
 			AddLabel(panel, label);
@@ -344,7 +352,13 @@ namespace OpponentMemory
 			panel.Children.Add(picker); return picker;
 		}
 		private static readonly string[] ColorOptions = { "Transparent", "White", "Black", "Red", "Green", "Blue", "Yellow", "Orange", "Purple", "Pink", "Cyan", "Lime", "Gold" };
-		private static string ColorValue(ComboBox picker) => string.IsNullOrWhiteSpace(picker.Text) ? "Transparent" : picker.Text;
+		private static string ColorValue(ComboBox picker, bool allowTransparentFallback)
+		{
+			var text = picker.Text?.Trim() ?? string.Empty;
+			if(text.Length == 0)
+				return allowTransparentFallback ? "Transparent" : string.Empty;
+			return text;
+		}
 		private static void SelectColor(ComboBox picker, string value) { picker.SelectedItem = value; picker.Text = value; }
 		private void UpdateOpponentInfoControls()
 		{
@@ -366,7 +380,7 @@ namespace OpponentMemory
 			var outcomeColorsUsed = resultColorsEnabled || _damage.IsChecked == true;
 			_resultColors.IsEnabled = highlightEnabled;
 			_resultColorsInColors.IsEnabled = highlightEnabled;
-			_last.IsEnabled = highlightEnabled && !resultColorsEnabled;
+			_last.IsEnabled = highlightEnabled;
 			_win.IsEnabled = outcomeColorsUsed;
 			_loss.IsEnabled = outcomeColorsUsed;
 			_draw.IsEnabled = outcomeColorsUsed;
@@ -397,14 +411,23 @@ namespace OpponentMemory
 		}
 		private static Slider AddSlider(Panel panel, string label, double min, double max, double tick, double value, string suffix = "")
 		{
+			var sliderMin = Math.Min(min, value);
+			var sliderMax = Math.Max(max, value);
 			var line = new DockPanel { Margin = new Thickness(0, 0, 0, 3), LastChildFill = true };
 			var current = new TextBlock { Text = FormatSliderValue(value, suffix), Opacity = .7, HorizontalAlignment = HorizontalAlignment.Right };
 			DockPanel.SetDock(current, Dock.Right); line.Children.Add(current);
 			line.Children.Add(new TextBlock { Text = label, FontWeight = FontWeights.SemiBold }); panel.Children.Add(line);
-			var slider = new Slider { Minimum = min, Maximum = max, TickFrequency = tick, IsSnapToTickEnabled = true, Value = Math.Max(min, Math.Min(max, value)), Margin = new Thickness(0, 0, 0, 10) };
+			var slider = new Slider { Minimum = sliderMin, Maximum = sliderMax, TickFrequency = tick, IsSnapToTickEnabled = true, Value = value, Margin = new Thickness(0, 0, 0, 10) };
 			slider.ValueChanged += (_, __) => current.Text = FormatSliderValue(slider.Value, suffix); panel.Children.Add(slider); return slider;
 		}
+		private static void SetSliderValue(Slider slider, double value)
+		{
+			if(value < slider.Minimum)
+				slider.Minimum = value;
+			if(value > slider.Maximum)
+				slider.Maximum = value;
+			slider.Value = value;
+		}
 		private static string FormatSliderValue(double value, string suffix) => value.ToString("0.##", CultureInfo.InvariantCulture) + suffix;
-		private static OpponentMemorySettings Clone(OpponentMemorySettings source) { var clone = new OpponentMemorySettings(); clone.CopyFrom(source); return clone; }
 	}
 }

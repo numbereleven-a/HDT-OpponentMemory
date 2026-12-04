@@ -69,7 +69,7 @@ namespace OpponentMemory
 		private PulseState _pulseState;
 		private bool _pulseStrong;
 		private TavernTierStyle _style;
-		private ScaleTransform _scaleTransform = Transform.Identity as ScaleTransform ?? new ScaleTransform(1, 1);
+		private ScaleTransform _scaleTransform = new ScaleTransform(1, 1);
 		private AnimationClock? _scaleXClock;
 		private AnimationClock? _scaleYClock;
 		private AnimationClock? _opacityClock;
@@ -231,11 +231,7 @@ namespace OpponentMemory
 
 		private void ReplaceOpacityClock(bool repeatForever, TimeSpan seekTime)
 		{
-			if(_opacityClock != null)
-			{
-				ApplyAnimationClock(OpacityProperty, null);
-				_opacityClock = null;
-			}
+			DetachClock(this, OpacityProperty, ref _opacityClock);
 			Opacity = _baseOpacity;
 			_opacityClock = ApplyClock(this, OpacityProperty, GetOpacityAnimation(_baseOpacity, repeatForever), seekTime);
 		}
@@ -247,26 +243,20 @@ namespace OpponentMemory
 				_finishClock.Completed -= OnFinishCompleted;
 				_finishClock = null;
 			}
-			if(_scaleXClock != null)
-			{
-				_pulseTransform.ApplyAnimationClock(ScaleTransform.ScaleXProperty, null);
-				_scaleXClock = null;
-			}
-			if(_scaleYClock != null)
-			{
-				_pulseTransform.ApplyAnimationClock(ScaleTransform.ScaleYProperty, null);
-				_scaleYClock = null;
-			}
-			if(_opacityClock != null)
-			{
-				ApplyAnimationClock(OpacityProperty, null);
-				_opacityClock = null;
-			}
-			if(_glowClock != null)
-			{
-				_glowLayer.ApplyAnimationClock(OpacityProperty, null);
-				_glowClock = null;
-			}
+			DetachClock(_pulseTransform, ScaleTransform.ScaleXProperty, ref _scaleXClock);
+			DetachClock(_pulseTransform, ScaleTransform.ScaleYProperty, ref _scaleYClock);
+			DetachClock(this, OpacityProperty, ref _opacityClock);
+			DetachClock(_glowLayer, OpacityProperty, ref _glowClock);
+		}
+
+		private static void DetachClock(IAnimatable target, DependencyProperty property, ref AnimationClock? clock)
+		{
+			if(clock == null)
+				return;
+			var current = clock;
+			clock = null;
+			target.ApplyAnimationClock(property, null);
+			current.Controller?.Remove();
 		}
 
 		private void OnFinishCompleted(object? sender, EventArgs args)

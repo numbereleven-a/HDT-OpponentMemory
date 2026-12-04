@@ -9,6 +9,38 @@ using HdtApi = Hearthstone_Deck_Tracker.API.Core;
 
 namespace OpponentMemory
 {
+	public readonly struct OverlayPlayerSnapshot
+	{
+		public OverlayPlayerSnapshot(
+			int playerId,
+			int leaderboardPlace,
+			bool isLocalPlayer,
+			int? tavernTier,
+			int encounterCount,
+			bool isLastOpponent,
+			bool isScheduledOpponent,
+			bool isPulsing)
+		{
+			PlayerId = playerId;
+			LeaderboardPlace = leaderboardPlace;
+			IsLocalPlayer = isLocalPlayer;
+			TavernTier = tavernTier;
+			EncounterCount = encounterCount;
+			IsLastOpponent = isLastOpponent;
+			IsScheduledOpponent = isScheduledOpponent;
+			IsPulsing = isPulsing;
+		}
+
+		public int PlayerId { get; }
+		public int LeaderboardPlace { get; }
+		public bool IsLocalPlayer { get; }
+		public int? TavernTier { get; }
+		public int EncounterCount { get; }
+		public bool IsLastOpponent { get; }
+		public bool IsScheduledOpponent { get; }
+		public bool IsPulsing { get; }
+	}
+
 	public sealed class OpponentMemoryOverlay
 	{
 		private readonly Canvas _canvas = new Canvas { IsHitTestVisible = false, Visibility = Visibility.Collapsed };
@@ -57,14 +89,10 @@ namespace OpponentMemory
 		}
 
 		public void Update(
-			IReadOnlyList<LeaderboardPlayer> players,
-			EncounterTracker tracker,
-			TavernTierPulseTracker pulseTracker,
+			IReadOnlyList<OverlayPlayerSnapshot> players,
 			CombatOutcome lastCombatOutcome,
 			int? lastCombatDamage,
-			OpponentMemorySettings settings,
-			int? scheduledOpponentId,
-			DateTime nowUtc)
+			OpponentMemorySettings settings)
 		{
 			var overlayCanvas = HdtApi.OverlayCanvas;
 			var width = overlayCanvas.ActualWidth;
@@ -74,7 +102,6 @@ namespace OpponentMemory
 				Hide();
 				return;
 			}
-			settings.Normalize();
 			if(players.Count == 0 || players.Select(player => player.LeaderboardPlace).Distinct().Count() != players.Count || !players.Any(player => player.IsLocalPlayer))
 			{
 				Hide();
@@ -88,23 +115,25 @@ namespace OpponentMemory
 			var portraitLeft = width * screenRatio * .007 + width * (1 - screenRatio) / 2d;
 			foreach(var player in players)
 			{
+				if(player.IsLocalPlayer)
+					continue;
 				activeIds.Add(player.PlayerId);
 				var rowIndex = player.LeaderboardPlace - 1;
-				var isLastOpponent = player.PlayerId == tracker.LastCompletedOpponentPlayerId;
-				var isScheduledOpponent = player.PlayerId == scheduledOpponentId;
-				var tierVisible = !player.IsLocalPlayer && settings.ShowOpponentTavernTier && player.TavernTier.HasValue;
+				var isLastOpponent = player.IsLastOpponent;
+				var isScheduledOpponent = player.IsScheduledOpponent;
+				var tierVisible = settings.ShowOpponentTavernTier && player.TavernTier.HasValue;
 				var replaceCounts = !settings.ShowEncounterCounts && tierVisible;
 
 				var countRow = GetRow(_countRows, player.PlayerId);
-				var count = tracker.GetCount(player.PlayerId);
+				var count = player.EncounterCount;
 				var showMarker = !settings.ShowEncounterCounts && !replaceCounts && settings.HighlightLastOpponent && isLastOpponent;
 				var showCount = settings.ShowEncounterCounts && (settings.ShowZeroValues || count != 0);
-				var countVisible = !player.IsLocalPlayer && (showCount || showMarker);
+				var countVisible = showCount || showMarker;
 				countRow.Visibility = countVisible ? Visibility.Visible : Visibility.Collapsed;
 				if(countVisible)
 				{
 					ConfigureRow(countRow, showMarker ? "●" : count.ToString(), settings, settings.HighlightLastOpponent && isLastOpponent ? GetLastOpponentBrush(settings, lastCombatOutcome) : _normalBrush);
-					PositionRow(countRow, settings.CounterSide, portraitLeft, tileHeight, rowIndex, isScheduledOpponent, settings);
+					PositionRow(countRow, settings.CounterSide, portraitLeft, tileHeight, height, rowIndex, isScheduledOpponent, settings);
 				}
 
 				var infoSide = replaceCounts ? settings.CounterSide : settings.CounterSide == CounterSide.Left ? CounterSide.Right : CounterSide.Left;
@@ -120,8 +149,7 @@ namespace OpponentMemory
 					var size = settings.OpponentInfoSize * settings.Scale;
 					var color = settings.HighlightLastOpponent && isLastOpponent ? GetLastOpponentBrush(settings, lastCombatOutcome, opaque: true)
 						: settings.TierStyle == TavernTierStyle.Dice || settings.TierStyle == TavernTierStyle.DiceNumber ? Brushes.Black : _tierBackgroundBrush;
-					var isPulsing = settings.PulseOnTavernTierUpgrade && pulseTracker.IsPulsing(player.PlayerId, nowUtc);
-					tierRow.Configure(player.TavernTier!.Value, size, settings.TextOpacity / 100d, color, isScheduledOpponent, settings.TierStyle, isPulsing, settings.StrongTavernTierPulse);
+					tierRow.Configure(player.TavernTier!.Value, size, settings.TextOpacity / 100d, color, isScheduledOpponent, settings.TierStyle, player.IsPulsing, settings.StrongTavernTierPulse);
 					var left = infoSide == CounterSide.Left ? portraitLeft - settings.HorizontalOffset - size : portraitLeft + tileHeight + settings.HorizontalOffset;
 					left += rowIndex * settings.PerRowHorizontalOffset;
 					if(infoSide == CounterSide.Right && isScheduledOpponent) left += settings.NextOpponentExtraOffset;
@@ -132,8 +160,7 @@ namespace OpponentMemory
 					tierRow.StopPulse();
 
 				var damageRow = GetRow(_damageRows, player.PlayerId);
-				var damageVisible = !player.IsLocalPlayer
-					&& settings.ShowLastCombatDamage
+				var damageVisible = settings.ShowLastCombatDamage
 					&& isLastOpponent
 					&& lastCombatOutcome != CombatOutcome.Unknown
 					&& lastCombatDamage.HasValue;
@@ -142,7 +169,7 @@ namespace OpponentMemory
 				{
 					ConfigureRow(damageRow, lastCombatDamage.GetValueOrDefault().ToString(), settings, GetCombatOutcomeBrush(lastCombatOutcome));
 					var damageSide = settings.CounterSide == CounterSide.Left ? CounterSide.Right : CounterSide.Left;
-					PositionRow(damageRow, damageSide, portraitLeft, tileHeight, rowIndex, isScheduledOpponent, settings);
+					PositionRow(damageRow, damageSide, portraitLeft, tileHeight, height, rowIndex, isScheduledOpponent, settings);
 					if(tierVisible && !replaceCounts)
 						Canvas.SetLeft(damageRow, Canvas.GetLeft(damageRow) + (damageSide == CounterSide.Left ? -1 : 1) * (settings.OpponentInfoSize + settings.OpponentInfoSpacing) * settings.Scale);
 				}
@@ -167,10 +194,10 @@ namespace OpponentMemory
 			row.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
 		}
 
-		private static void PositionRow(OverlayLabel row, CounterSide side, double portraitLeft, double tileHeight, int rowIndex, bool isScheduledOpponent, OpponentMemorySettings settings)
+		private static void PositionRow(OverlayLabel row, CounterSide side, double portraitLeft, double tileHeight, double canvasHeight, int rowIndex, bool isScheduledOpponent, OpponentMemorySettings settings)
 		{
 			var top = settings.VerticalOffset + tileHeight * rowIndex + (tileHeight - row.DesiredSize.Height) / 2d;
-			top += HdtApi.OverlayCanvas.ActualHeight * .15;
+			top += canvasHeight * .15;
 			var left = side == CounterSide.Left
 				? portraitLeft - settings.HorizontalOffset - row.DesiredSize.Width
 				: portraitLeft + tileHeight + settings.HorizontalOffset;
