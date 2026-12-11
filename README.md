@@ -108,3 +108,18 @@ If the plugin does not appear, right-click `OpponentMemory.dll`, open **Properti
 ## License
 
 [MIT](LICENSE)
+
+## ☕ Support development
+
+If you find this project useful, you can support its continued development.
+
+- **Boosty** — [boosty.to/numbereleven](https://boosty.to/numbereleven)
+- **Telegram Wallet** — USDT on the TON network
+
+![TON wallet QR code](.github/assets/TON.png)
+
+~~~
+UQCPR4mSZ_FgQ54Ng-0pHg8ZuBA3OtPQFccw9CKCyFGWBPFU
+~~~
+
+Thank you for your support!
