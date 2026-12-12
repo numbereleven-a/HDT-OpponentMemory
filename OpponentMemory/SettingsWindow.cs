@@ -8,6 +8,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 
 namespace OpponentMemory
 {
@@ -37,9 +38,9 @@ namespace OpponentMemory
 			_installedVersion = installedVersion;
 			_draft = settings.Clone();
 			Title = "Opponent Memory settings";
-			Width = 440;
+			Width = 620;
 			Height = 610;
-			MinWidth = 440;
+			MinWidth = 560;
 			MinHeight = 610;
 			WindowStartupLocation = WindowStartupLocation.CenterOwner;
 			Content = BuildContent();
@@ -72,12 +73,38 @@ namespace OpponentMemory
 			Grid.SetRow(tabs, 0); root.Children.Add(tabs);
 			var bottom = new DockPanel { Margin = new Thickness(0, 12, 0, 0) };
 			var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-			var apply = new Button { Content = "Apply", MinWidth = 78, Margin = new Thickness(4, 0, 0, 0) }; apply.Click += (_, __) => ApplyDraft();
+			var donateLabel = new StackPanel { Orientation = Orientation.Horizontal };
+			using (var stream = typeof(SettingsWindow).Assembly.GetManifestResourceStream("Coffee.png"))
+			{
+				var bitmap = BitmapFrame.Create(stream, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+				// Clip the original screenshot to the cup and saucer.
+				var cup = new Image
+				{
+					Source = new CroppedBitmap(bitmap, new Int32Rect(20, 13, 28, 26)),
+					Width = 28, Height = 26,
+					Clip = Geometry.Parse("M7,4 Q7,-2 11,1 Q13,-1 15,1 Q19,-1 21,3 L24,5 C29,6 28,11 25,13 C34,26 -5,30 1,15 L4,12 L4,7 Q4,5 7,4 Z")
+				};
+				RenderOptions.SetBitmapScalingMode(cup, BitmapScalingMode.HighQuality);
+				donateLabel.Children.Add(new Viewbox { Child = cup, Height = 20, Margin = new Thickness(0, 0, 6, 0) });
+			}
+			donateLabel.Children.Add(new TextBlock { Text = "Donate", FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+			var about = new Button
+			{
+				Content = donateLabel,
+				Padding = new Thickness(5, 0, 5, 0),
+				VerticalContentAlignment = VerticalAlignment.Center,
+				MinWidth = 112,
+				Height = 28,
+				Margin = new Thickness(0, 0, 16, 0)
+			};
+			about.Click += (sender, args) => new AboutWindow(this, _installedVersion).ShowDialog();
+			buttons.Children.Add(about);
+			var apply = new Button { Content = "Apply", MinWidth = 78 }; apply.Click += (_, __) => ApplyDraft();
 			var ok = new Button { Content = "OK", MinWidth = 78, Margin = new Thickness(4, 0, 0, 0) }; ok.Click += (_, __) => { ApplyDraft(); Close(); };
 			var cancel = new Button { Content = "Cancel", MinWidth = 78, Margin = new Thickness(4, 0, 0, 0) }; cancel.Click += (_, __) => Close();
 			buttons.Children.Add(apply); buttons.Children.Add(ok); buttons.Children.Add(cancel);
 			DockPanel.SetDock(buttons, Dock.Right); bottom.Children.Add(buttons);
-			var versionPanel = new StackPanel { Orientation = Orientation.Horizontal, Height = 22, Width = 166, VerticalAlignment = VerticalAlignment.Center };
+			var versionPanel = new DockPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
 			var updateIcon = new TextBlock
 			{
 				Text = "↻",
@@ -102,11 +129,10 @@ namespace OpponentMemory
 				Margin = new Thickness(0, 0, 4, 0)
 			};
 			_updateButton.Click += CheckForUpdates;
-			_versionText = new TextBlock { VerticalAlignment = VerticalAlignment.Center, Opacity = .65 };
+			_versionText = new TextBlock { VerticalAlignment = VerticalAlignment.Center, Opacity = .65, TextWrapping = TextWrapping.Wrap, FontSize = 12 };
 			SetVersionText();
-			var versionView = new Viewbox { Width = 140, Height = 20, Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly, HorizontalAlignment = HorizontalAlignment.Left, Child = _versionText };
 			versionPanel.Children.Add(_updateButton);
-			versionPanel.Children.Add(versionView);
+			versionPanel.Children.Add(_versionText);
 			DockPanel.SetDock(versionPanel, Dock.Left); bottom.Children.Add(versionPanel);
 			Grid.SetRow(bottom, 1); root.Children.Add(bottom);
 			return root;
@@ -174,18 +200,17 @@ namespace OpponentMemory
 			{
 				ToolTip = "Open the latest release download page"
 			};
-			link.Click += (_, __) => OpenReleasePage(result.Repository);
+			link.Click += (_, __) => OpenPage("https://github.com/" + result.Repository + "/releases/latest");
 			_versionText.Inlines.Add(link);
 		}
 
-		private static void OpenReleasePage(string repository)
+		internal static void OpenPage(string url)
 		{
 			try
 			{
-				repository = VersionChecker.ValidateRepository(repository);
 				using(Process.Start(new ProcessStartInfo
 				{
-					FileName = "https://github.com/" + repository + "/releases/latest",
+					FileName = url,
 					UseShellExecute = true
 				}))
 				{
@@ -193,7 +218,7 @@ namespace OpponentMemory
 			}
 			catch(Exception ex)
 			{
-				PluginLogger.Warn("Could not open the release page (" + ex.GetType().Name + ").");
+				PluginLogger.Warn("Could not open the page (" + ex.GetType().Name + ").");
 			}
 		}
 

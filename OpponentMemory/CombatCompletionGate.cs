@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 
 namespace OpponentMemory
 {
@@ -17,14 +18,17 @@ namespace OpponentMemory
 		private DateTime? _supportedSinceUtc;
 		private DateTime? _stableSinceUtc;
 		private volatile bool _isPending;
+		private readonly Stopwatch _lateDamageWindow = new Stopwatch();
 
 		public bool IsPending => _isPending;
+		public bool AcceptsLateDamage => _isPending && _lateDamageWindow.IsRunning && _lateDamageWindow.Elapsed < ResultDelay;
 		public bool WasInterrupted { get; private set; }
 
 		public void Begin(bool interrupted)
 		{
 			if(!_isPending)
 			{
+				_lateDamageWindow.Restart();
 				_isPending = true;
 				_supportedSinceUtc = null;
 			}
@@ -38,6 +42,7 @@ namespace OpponentMemory
 
 		public void Suspend()
 		{
+			_lateDamageWindow.Reset();
 			_supportedSinceUtc = null;
 			_stableSinceUtc = null;
 		}
@@ -80,8 +85,7 @@ namespace OpponentMemory
 		{
 			_isPending = false;
 			WasInterrupted = false;
-			_supportedSinceUtc = null;
-			_stableSinceUtc = null;
+			Suspend();
 		}
 	}
 }

@@ -33,7 +33,8 @@ namespace OpponentMemory
 		public int? GetHeroDurability(int playerId)
 		{
 			var hero = FindHero(playerId);
-			return hero == null ? (int?)null : hero.Health + hero.GetTag(GameTag.ARMOR);
+			return hero != null && hero.GetTag(GameTag.HEALTH) > 0
+				? hero.Health + hero.GetTag(GameTag.ARMOR) : (int?)null;
 		}
 
 		public bool DidPlayerWinLastCombat(int playerId)
@@ -76,10 +77,10 @@ namespace OpponentMemory
 			return id > 0 ? id : null;
 		}
 
-		public bool IsGhostOpponent(int playerId)
+		public bool? IsGhostOpponent(int playerId)
 		{
 			var hero = FindHero(playerId);
-			return hero != null && hero.Health <= 0;
+			return hero != null && hero.GetTag(GameTag.HEALTH) > 0 ? hero.Health <= 0 : (bool?)null;
 		}
 
 		public IReadOnlyList<LeaderboardPlayer> GetLeaderboardPlayers()
@@ -97,7 +98,7 @@ namespace OpponentMemory
 				.Where(hero => hero != null)
 				.Select(hero => new { Hero = hero!, PlayerId = hero!.GetTag(GameTag.PLAYER_ID), Place = hero!.GetTag(GameTag.PLAYER_LEADERBOARD_PLACE) })
 				.OrderBy(x => x.Place)
-				.Select(x => new LeaderboardPlayer(x.PlayerId, x.Place, x.PlayerId == localPlayerId, x.Hero.Health <= 0, x.Hero.GetTag(GameTag.PLAYER_TECH_LEVEL)))
+				.Select(x => new LeaderboardPlayer(x.PlayerId, x.Place, x.PlayerId == localPlayerId, x.Hero.GetTag(GameTag.HEALTH) > 0 && x.Hero.Health <= 0, x.Hero.GetTag(GameTag.PLAYER_TECH_LEVEL)))
 				.ToArray();
 		}
 

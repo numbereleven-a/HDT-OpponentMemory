@@ -5,16 +5,16 @@ namespace OpponentMemory
 	public sealed class EncounterTracker
 	{
 		private readonly Dictionary<int, int> _counts = new Dictionary<int, int>();
-		private bool _scheduledOpponentWasGhost;
+		private bool? _scheduledOpponentWasGhost;
 		private int? _scheduledOpponentRound;
 		public int? ScheduledOpponentPlayerId { get; private set; }
 		public int? ActiveCombatOpponentPlayerId { get; private set; }
 		public int? ActiveCombatRound { get; private set; }
-		public bool ActiveCombatWasGhost { get; private set; }
+		public bool? ActiveCombatWasGhost { get; private set; }
 		public int? LastCompletedOpponentPlayerId { get; private set; }
 		public int? LastCountedRound { get; private set; }
 
-		public void Schedule(int round, int? playerId, bool isGhost = false)
+		public void Schedule(int round, int? playerId, bool? isGhost = false)
 		{
 			if(round <= 0)
 				return;
@@ -31,7 +31,7 @@ namespace OpponentMemory
 
 		public bool StartCombat(int round)
 		{
-			if(round <= 0 || ActiveCombatOpponentPlayerId is > 0 || ScheduledOpponentPlayerId is not > 0 || _scheduledOpponentRound != round)
+			if(round <= 0 || round <= LastCountedRound || ActiveCombatOpponentPlayerId is > 0 || ScheduledOpponentPlayerId is not > 0 || _scheduledOpponentRound != round)
 				return false;
 			ActiveCombatOpponentPlayerId = ScheduledOpponentPlayerId;
 			ActiveCombatRound = round;
@@ -47,6 +47,13 @@ namespace OpponentMemory
 			_scheduledOpponentWasGhost = false;
 		}
 
+		public void ObserveActiveOpponent(bool? isGhost)
+		{
+			// A hero seen alive was not a ghost at the start. A later death proves nothing.
+			if(ActiveCombatOpponentPlayerId.HasValue && !ActiveCombatWasGhost.HasValue && isGhost == false)
+				ActiveCombatWasGhost = false;
+		}
+
 		public bool CompleteCombat(bool countEncounter)
 		{
 			var opponentId = ActiveCombatOpponentPlayerId;
@@ -54,7 +61,7 @@ namespace OpponentMemory
 			ActiveCombatOpponentPlayerId = null;
 			ActiveCombatRound = null;
 			ActiveCombatWasGhost = false;
-			if(opponentId is not > 0 || combatRound is not > 0 || LastCountedRound == combatRound)
+			if(opponentId is not > 0 || combatRound is not > 0 || combatRound <= LastCountedRound)
 				return false;
 			LastCountedRound = combatRound;
 			if(!countEncounter)

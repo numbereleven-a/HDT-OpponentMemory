@@ -164,6 +164,12 @@ namespace OpponentMemory.Tests
 		{
 			var tracker = new EncounterTracker(); tracker.Schedule(5, 4); tracker.StartCombat(5); tracker.CompleteCombat(true);
 			tracker.Schedule(5, 4); tracker.StartCombat(5); False(tracker.CompleteCombat(true), "same round not counted twice"); Equal(1, tracker.GetCount(4), "same round count");
+			tracker.Schedule(6, 3); tracker.StartCombat(6); tracker.CompleteCombat(true);
+			tracker.Schedule(5, 4);
+			False(tracker.StartCombat(5), "replayed older round cannot restart");
+			tracker.Schedule(6, 3);
+			False(tracker.StartCombat(6), "replayed current round cannot restart");
+			Equal<int?>(3, tracker.LastCompletedOpponentPlayerId, "replay preserves the last opponent");
 		}
 
 		private static void AdjacentCombatRoundsDoNotCollide()
@@ -203,10 +209,15 @@ namespace OpponentMemory.Tests
 		private static void GhostStatusIsCapturedAtCombatStart()
 		{
 			var tracker = new EncounterTracker(); tracker.Schedule(3, 7, false); tracker.StartCombat(3);
-			False(tracker.ActiveCombatWasGhost, "live opponent is not marked as a ghost");
+			Equal<bool?>(false, tracker.ActiveCombatWasGhost, "live opponent is not marked as a ghost");
 			tracker.CompleteCombat(true); Equal(1, tracker.GetCount(7), "live opponent is counted after combat");
 			tracker.Reset(); tracker.Schedule(4, 7, true); tracker.StartCombat(4);
-			True(tracker.ActiveCombatWasGhost, "ghost status is captured at combat start");
+			Equal<bool?>(true, tracker.ActiveCombatWasGhost, "ghost status is captured at combat start");
+			tracker.Reset(); tracker.Schedule(5, 7, null); tracker.StartCombat(5);
+			Equal<bool?>(null, tracker.ActiveCombatWasGhost, "missing health does not prove death or survival");
+			tracker.ObserveActiveOpponent(false);
+			tracker.ObserveActiveOpponent(true);
+			Equal<bool?>(false, tracker.ActiveCombatWasGhost, "a lethal hit cannot turn a live opponent into a ghost");
 		}
 
 		private static void ResetClearsMatchState()
@@ -547,9 +558,12 @@ namespace OpponentMemory.Tests
 			tracker.StartCombat(1, 2, 40, 40, false);
 			gate.Begin(false);
 			False(gate.CanFinalize(now, true, true, true), "combat is not finalized immediately");
-			tracker.RecordHeroDamage(2);
+			tracker.RecordHeroDamage(2, 9, late: true);
+			tracker.RecordHeroDamage(1, 2, late: true);
 			True(gate.CanFinalize(now.AddMilliseconds(100), true, true, true), "late damage window eventually closes");
-			Equal(CombatOutcome.Win, tracker.CompleteCombat(2, 40, 40, false, true), "late damage is used before finalization");
+			var result = tracker.CompleteCombatWithDamage(2, 40, 40, false, true);
+			Equal(CombatOutcome.Win, result.Outcome, "late damage is used before finalization");
+			Equal<int?>(9, result.ExactDamage, "later damage cannot overwrite the recorded hit");
 		}
 
 		private static void InterruptedCombatWaitsForSupportedState()
@@ -622,7 +636,8 @@ namespace OpponentMemory.Tests
 		{
 			False(CombatResultTracker.HasCombatCompletionEvidence(5, 5, false), "a phase flag change alone does not complete combat");
 			True(CombatResultTracker.HasCombatCompletionEvidence(5, 6, false), "a new shopping turn confirms combat completion");
-			True(CombatResultTracker.HasCombatCompletionEvidence(5, 5, true), "state restoration can confirm a missed combat boundary");
+			False(CombatResultTracker.HasCombatCompletionEvidence(5, 6, inCombat: true), "a replayed turn start during the same fight cannot finish it");
+			False(CombatResultTracker.HasCombatCompletionEvidence(5, 6, inCombat: false, interrupted: true), "restoring the same round may replay its shopping turn");
 			True(CombatResultTracker.HasCombatCompletionEvidence(5, 5, false, roundAdvanced: true), "an advanced round confirms the previous combat ended");
 		}
 
@@ -634,7 +649,7 @@ namespace OpponentMemory.Tests
 			tracker.Schedule(5, 2);
 			True(tracker.StartCombat(5), "round 5 combat starts");
 			gate.Begin(true);
-			var evidence = CombatResultTracker.HasCombatCompletionEvidence(10, 10, false, roundAdvanced: true);
+			var evidence = CombatResultTracker.HasCombatCompletionEvidence(10, 10, false, roundAdvanced: true, interrupted: true);
 			True(evidence, "advancing directly to a later combat round provides completion evidence");
 			False(gate.CanFinalize(now, true, evidence, true), "finalization still waits for result delay");
 			True(gate.CanFinalize(now.AddMilliseconds(100), true, evidence, true), "previous combat finalizes without an intervening menu or turn-start event");

@@ -42,7 +42,7 @@ namespace OpponentMemory
 		private bool _overlayHidden = true;
 		private int? _ghostStatusRound;
 		private int? _ghostStatusPlayerId;
-		private bool _cachedScheduledIsGhost;
+		private bool? _cachedScheduledIsGhost;
 		private bool _overlayHiddenForBackground;
 		private CombatOutcome _lastCombatOutcome;
 		private int? _lastCombatDamage;
@@ -145,20 +145,32 @@ namespace OpponentMemory
 					BeginActiveCombatCompletion(false);
 				if(_tracker.ActiveCombatOpponentPlayerId is > 0 && _tracker.ActiveCombatRound is > 0 && round > _tracker.ActiveCombatRound.Value)
 					BeginActiveCombatCompletion(CombatResultTracker.ShouldMarkRoundAdvanceInterrupted(_tracker.ActiveCombatRound.Value, round));
-				if(_combatCompletionGate.IsPending
-					&& _wasCombat == false
-					&& combat
-					&& !_combatCompletionGate.WasInterrupted
-					&& _tracker.ActiveCombatRound == round
-					&& !HasActiveCombatCompletionEvidence(round))
+				if(_combatCompletionGate.IsPending && combat && _tracker.ActiveCombatRound == round)
 				{
-					_tracker.AbandonCombat();
-					ClearActiveCombatRuntimeState();
+					if(_wasCombat == false && scheduled is > 0 && scheduled != _tracker.ActiveCombatOpponentPlayerId)
+					{
+						_tracker.AbandonCombat();
+						ClearActiveCombatRuntimeState();
+					}
+					else
+					{
+						// A temporary phase change or a replayed turn start did not end this fight.
+						if(_combatCompletionGate.WasInterrupted || WasCombatRestored())
+						{
+							_combatResultTracker.DiscardRecordedDamage();
+							CaptureCombatIdentity();
+						}
+						_playerTurnStartGenerationAtCombatStart = Volatile.Read(ref _playerTurnStartGeneration);
+						_combatCompletionGate.Reset();
+					}
 				}
 				if(_combatCompletionGate.IsPending)
-					TryFinalizeActiveCombat(round, settings);
+					TryFinalizeActiveCombat(round, combat, settings);
 				if(!_combatCompletionGate.IsPending && combat)
 				{
+					if(_tracker.ActiveCombatRound == round && !_tracker.ActiveCombatWasGhost.HasValue
+						&& _tracker.ActiveCombatOpponentPlayerId is int activeOpponent)
+						_tracker.ObserveActiveOpponent(_resolver.IsGhostOpponent(activeOpponent));
 					if(_tracker.ActiveCombatOpponentPlayerId == null)
 					{
 						var hasEarlyDamage = scheduled is > 0 && _combatResultTracker.HasEarlyDamageFor(round, scheduled.Value);
@@ -175,11 +187,9 @@ namespace OpponentMemory
 								opponentPlayerId,
 								_resolver.GetHeroDurability(localPlayerId),
 								_resolver.GetHeroDurability(opponentPlayerId),
-								_tracker.ActiveCombatWasGhost,
+								_tracker.ActiveCombatWasGhost == true,
 								round);
-							_restoredStateAtCombatStart = _resolver.HasRestoredGameState();
-							_clientHandleAtCombatStart = _resolver.GetClientHandle();
-							_gameStartGenerationAtCombatStart = Volatile.Read(ref _gameStartGeneration);
+							CaptureCombatIdentity();
 							_playerTurnStartGenerationAtCombatStart = Volatile.Read(ref _playerTurnStartGeneration);
 							Volatile.Write(ref _activeCombatOpponentId, opponentPlayerId);
 						}
@@ -241,24 +251,23 @@ namespace OpponentMemory
 				_combatCompletionGate.Begin(interrupted);
 		}
 
-		private bool HasActiveCombatCompletionEvidence(int round)
+		private void CaptureCombatIdentity()
 		{
-			var stateRestoredDuringCombat = CombatResultTracker.WasStateRestoredDuringCombat(
+			_restoredStateAtCombatStart = _resolver.HasRestoredGameState();
+			_clientHandleAtCombatStart = _resolver.GetClientHandle();
+			_gameStartGenerationAtCombatStart = Volatile.Read(ref _gameStartGeneration);
+		}
+
+		private bool WasCombatRestored()
+			=> CombatResultTracker.WasStateRestoredDuringCombat(
 				_restoredStateAtCombatStart,
 				_resolver.HasRestoredGameState(),
 				_clientHandleAtCombatStart,
 				_resolver.GetClientHandle(),
 				_gameStartGenerationAtCombatStart,
 				Volatile.Read(ref _gameStartGeneration));
-			var roundAdvanced = _tracker.ActiveCombatRound is > 0 && round > _tracker.ActiveCombatRound.Value;
-			return CombatResultTracker.HasCombatCompletionEvidence(
-				_playerTurnStartGenerationAtCombatStart,
-				Volatile.Read(ref _playerTurnStartGeneration),
-				stateRestoredDuringCombat,
-				roundAdvanced);
-		}
 
-		private bool TryFinalizeActiveCombat(int round, OpponentMemorySettings settings)
+		private bool TryFinalizeActiveCombat(int round, bool combat, OpponentMemorySettings settings)
 		{
 			if(_tracker.ActiveCombatOpponentPlayerId is not > 0)
 			{
@@ -268,25 +277,18 @@ namespace OpponentMemory
 			}
 			var localPlayerId = _localPlayerIdAtCombatStart;
 			var opponentPlayerId = _tracker.ActiveCombatOpponentPlayerId.Value;
-			var currentClientHandle = _resolver.GetClientHandle();
-			var stateRestoredDuringCombat = CombatResultTracker.WasStateRestoredDuringCombat(
-				_restoredStateAtCombatStart,
-				_resolver.HasRestoredGameState(),
-				_clientHandleAtCombatStart,
-				currentClientHandle,
-				_gameStartGenerationAtCombatStart,
-				Volatile.Read(ref _gameStartGeneration));
-			if(stateRestoredDuringCombat)
+			if(WasCombatRestored())
 				_combatCompletionGate.MarkInterrupted();
 			var localDurability = _resolver.GetHeroDurability(localPlayerId);
 			var opponentDurability = _resolver.GetHeroDurability(opponentPlayerId);
-			var resultStateReady = localDurability.HasValue && (_tracker.ActiveCombatWasGhost || opponentDurability.HasValue);
+			var resultStateReady = localDurability.HasValue && (_tracker.ActiveCombatWasGhost == true || opponentDurability.HasValue);
 			var roundAdvanced = _tracker.ActiveCombatRound is > 0 && round > _tracker.ActiveCombatRound.Value;
 			var completionStateReady = CombatResultTracker.HasCombatCompletionEvidence(
 				_playerTurnStartGenerationAtCombatStart,
 				Volatile.Read(ref _playerTurnStartGeneration),
-				stateRestoredDuringCombat,
-				roundAdvanced);
+				combat,
+				roundAdvanced,
+				_combatCompletionGate.WasInterrupted);
 			var completionDecision = _combatCompletionGate.Evaluate(DateTime.UtcNow, true, completionStateReady, resultStateReady);
 			if(completionDecision == CombatCompletionDecision.Wait)
 				return false;
@@ -306,7 +308,9 @@ namespace OpponentMemory
 				opponentDurability,
 				_combatCompletionGate.WasInterrupted && _resolver.DidPlayerWinLastCombat(localPlayerId),
 				completionStateReady && resultStateReady);
-			var countEncounter = settings.CountGhostEncounters || !_tracker.ActiveCombatWasGhost;
+			if(!_tracker.ActiveCombatWasGhost.HasValue)
+				_tracker.ObserveActiveOpponent(_resolver.IsGhostOpponent(opponentPlayerId));
+			var countEncounter = settings.CountGhostEncounters || _tracker.ActiveCombatWasGhost == false;
 			if(_tracker.CompleteCombat(countEncounter))
 			{
 				_lastCombatOutcome = completedCombat.Outcome;
@@ -349,10 +353,15 @@ namespace OpponentMemory
 			if(!_loaded || info?.Entity == null || !info.Entity.IsHero || info.Value <= 0)
 				return;
 			var game = Core.Game;
-			if(game == null || !game.IsBattlegroundsSoloMatch || game.IsBattlegroundsDuosMatch || !game.IsBattlegroundsCombatPhase || game.Player.Id <= 0)
+			if(game == null || game.IsInMenu || !game.IsBattlegroundsSoloMatch || game.IsBattlegroundsDuosMatch || game.Player.Id <= 0)
+				return;
+			var late = !game.IsBattlegroundsCombatPhase;
+			if(late && !_combatCompletionGate.AcceptsLateDamage)
 				return;
 			var localPlayerId = _resolver.GetLocalPlayerId();
 			var entityPlayerId = info.Entity.GetTag(GameTag.PLAYER_ID);
+			if(late && (entityPlayerId <= 0 || localPlayerId != _localPlayerIdAtCombatStart))
+				return;
 			var controlledByLocalPlayer = info.Entity.IsControlledBy(game.Player.Id);
 			var opponentControllerId = game.Opponent.Id;
 			var controlledByOpponent = opponentControllerId > 0 && info.Entity.IsControlledBy(opponentControllerId);
@@ -366,10 +375,12 @@ namespace OpponentMemory
 					localPlayerId,
 					activeOpponentPlayerId);
 				if(damagedPlayerId.HasValue)
-					_combatResultTracker.RecordHeroDamage(damagedPlayerId.Value, info.Value);
+					_combatResultTracker.RecordHeroDamage(damagedPlayerId.Value, info.Value, late);
 				return;
 			}
 
+			if(late)
+				return;
 			var round = _resolver.GetRound();
 			var scheduledOpponentId = _resolver.GetScheduledOpponentPlayerId() ?? 0;
 			if(round <= 0 || scheduledOpponentId <= 0)
@@ -424,22 +435,23 @@ namespace OpponentMemory
 		{
 			var version = typeof(OpponentMemoryPlugin).Assembly.GetName().Version;
 			if(version == null)
-				return new Version(1, 8, 5);
+				return new Version(1, 8, 6);
 			return version.Revision > 0
 				? new Version(version.Major, version.Minor, Math.Max(0, version.Build), version.Revision)
 				: new Version(version.Major, version.Minor, Math.Max(0, version.Build));
 		}
 
-		private bool GetScheduledGhostStatus(int round, int? playerId, bool forceRefresh)
+		private bool? GetScheduledGhostStatus(int round, int? playerId, bool forceRefresh)
 		{
 			if(playerId is not > 0)
-				return false;
-			if(forceRefresh || _ghostStatusRound != round || _ghostStatusPlayerId != playerId)
+				return null;
+			var sameOpponent = _ghostStatusRound == round && _ghostStatusPlayerId == playerId;
+			if(forceRefresh || !sameOpponent || !_cachedScheduledIsGhost.HasValue)
 			{
 				var isGhost = _resolver.IsGhostOpponent(playerId.Value);
 				_ghostStatusRound = round;
 				_ghostStatusPlayerId = playerId;
-				_cachedScheduledIsGhost = isGhost;
+				_cachedScheduledIsGhost = isGhost ?? (sameOpponent ? _cachedScheduledIsGhost : null);
 			}
 			return _cachedScheduledIsGhost;
 		}

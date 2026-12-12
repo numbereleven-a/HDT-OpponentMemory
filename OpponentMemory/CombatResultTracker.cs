@@ -53,9 +53,11 @@ namespace OpponentMemory
 		public static bool HasCombatCompletionEvidence(
 			int playerTurnStartGenerationAtCombatStart,
 			int currentPlayerTurnStartGeneration,
-			bool stateRestoredDuringCombat,
-			bool roundAdvanced = false)
-			=> stateRestoredDuringCombat || roundAdvanced || playerTurnStartGenerationAtCombatStart != currentPlayerTurnStartGeneration;
+			bool inCombat,
+			bool roundAdvanced = false,
+			bool interrupted = false)
+			// Restoring the current round may replay its shopping turn before the combat phase returns.
+			=> roundAdvanced || !inCombat && !interrupted && playerTurnStartGenerationAtCombatStart != currentPlayerTurnStartGeneration;
 
 		public static int? ResolveDamagedCombatPlayerId(
 			int entityPlayerId,
@@ -139,12 +141,16 @@ namespace OpponentMemory
 			}
 		}
 
-		public void RecordHeroDamage(int damagedPlayerId, int? exactDamage = null)
+		public void RecordHeroDamage(int damagedPlayerId, int? exactDamage = null, bool late = false)
 		{
 			if(exactDamage.HasValue && exactDamage.Value <= 0)
 				return;
 			lock(_sync)
+			{
+				if(late && _recordedDamageAmount.HasValue)
+					return;
 				RecordActiveHeroDamageLocked(damagedPlayerId, exactDamage);
+			}
 		}
 
 		private void RecordActiveHeroDamageLocked(int damagedPlayerId, int? exactDamage)
