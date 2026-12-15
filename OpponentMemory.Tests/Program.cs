@@ -28,6 +28,10 @@ namespace OpponentMemory.Tests
 			TavernTierPulseTracksChangesAndStopsAtRoundStart();
 			StandardLeaderboardWaitsForEightPlayers();
 			PartialLeaderboardRequiresStability();
+			MidTurnLeaderboardPlaceSwapKeepsVisualSlotsAndLiveTiers();
+			TurnStartRealTimeCaptureOverridesDelayedTieSwap();
+			ReconnectAndFalseCombatFlickerHandleVisualLayoutCorrectly();
+			GameStateLeaderboardParserTracksRealTimePlacesAcrossTransformsAndReconnects();
 			MatchIdentityUsesNewStatsHandleAfterMenu();
 			MatchIdentityPreservesMatchingHandleAfterMenu();
 			MatchIdentityWaitsForAmbiguousConflict();
@@ -335,6 +339,217 @@ namespace OpponentMemory.Tests
 			for(var index = 1; index <= count; index++)
 				players.Add(new LeaderboardPlayer(index, index, index == 1, false));
 			return players;
+		}
+
+		private static void MidTurnLeaderboardPlaceSwapKeepsVisualSlotsAndLiveTiers()
+		{
+			var layout = new LeaderboardLayoutTracker();
+			var roundStart = new[]
+			{
+				new LeaderboardPlayer(1, 1, false, false, 4),
+				new LeaderboardPlayer(6, 2, false, false, 4),
+				new LeaderboardPlayer(8, 3, true, false, 5),
+				new LeaderboardPlayer(4, 4, false, false, 5),
+				new LeaderboardPlayer(7, 5, false, false, 5),
+				new LeaderboardPlayer(3, 6, false, false, 4),
+				new LeaderboardPlayer(2, 7, false, false, 4),
+				new LeaderboardPlayer(5, 8, false, false, 4)
+			};
+			var locked = layout.LockWhenReady(roundStart, round: 9, requireEightPlayers: true, gameStartGeneration: 1, turnStartGeneration: 9, realTimePlaces: null, out var lockedNow);
+			True(lockedNow, "initial round layout locks once ready");
+			Equal(5, FindByPlayerId(locked, 7).LeaderboardPlace, "player 7 starts in slot 5");
+			Equal(7, FindByPlayerId(locked, 2).LeaderboardPlace, "player 2 starts in slot 7");
+
+			// Mid-shop armor gains first create a transient duplicate place, then swap 5<->7 and 6<->8.
+			var midSwapDuplicate = new[]
+			{
+				new LeaderboardPlayer(1, 1, false, false, 5),
+				new LeaderboardPlayer(6, 2, false, false, 5),
+				new LeaderboardPlayer(8, 3, true, false, 5),
+				new LeaderboardPlayer(4, 4, false, false, 6),
+				new LeaderboardPlayer(7, 5, false, false, 5),
+				new LeaderboardPlayer(3, 6, false, false, 4),
+				new LeaderboardPlayer(5, 6, false, false, 4),
+				new LeaderboardPlayer(2, 7, false, false, 4)
+			};
+			var duringDuplicate = layout.ResolvePlayers(midSwapDuplicate, round: 9, inCombat: false, requireEightPlayers: true, gameStartGeneration: 1, turnStartGeneration: 9, out var duplicateUpdated);
+			False(duplicateUpdated, "locked layout does not unlock on mid-turn duplicate place");
+			Equal(6, FindByPlayerId(duringDuplicate, 3).LeaderboardPlace, "player 3 keeps slot 6 during duplicate transition");
+			Equal(8, FindByPlayerId(duringDuplicate, 5).LeaderboardPlace, "player 5 keeps slot 8 during duplicate transition");
+
+			var swappedMidShop = new[]
+			{
+				new LeaderboardPlayer(1, 1, false, false, 5),
+				new LeaderboardPlayer(6, 2, false, false, 5),
+				new LeaderboardPlayer(8, 3, true, false, 5),
+				new LeaderboardPlayer(4, 4, false, false, 6),
+				new LeaderboardPlayer(2, 5, false, false, 4),
+				new LeaderboardPlayer(5, 6, false, false, 4),
+				new LeaderboardPlayer(7, 7, false, false, 6),
+				new LeaderboardPlayer(3, 8, false, false, 4)
+			};
+			var resolvedShop = layout.ResolvePlayers(swappedMidShop, round: 9, inCombat: false, requireEightPlayers: true, gameStartGeneration: 1, turnStartGeneration: 9, out var shopUpdated);
+			False(shopUpdated, "mid-shop armor swap does not reorder visual slots");
+			Equal(5, FindByPlayerId(resolvedShop, 7).LeaderboardPlace, "player 7 stays in visual slot 5");
+			Equal<int?>(6, FindByPlayerId(resolvedShop, 7).TavernTier, "player 7 receives live tavern tier 6 in slot 5");
+			Equal(7, FindByPlayerId(resolvedShop, 2).LeaderboardPlace, "player 2 stays in visual slot 7");
+			Equal<int?>(4, FindByPlayerId(resolvedShop, 2).TavernTier, "player 2 keeps tavern tier 4 in slot 7");
+
+			var resolvedCombat = layout.ResolvePlayers(swappedMidShop, round: 9, inCombat: true, requireEightPlayers: true, gameStartGeneration: 1, turnStartGeneration: 9, out var combatUpdated);
+			False(combatUpdated, "entering combat keeps the round's visual slots");
+			Equal(5, FindByPlayerId(resolvedCombat, 7).LeaderboardPlace, "player 7 stays in slot 5 during combat");
+			Equal(7, FindByPlayerId(resolvedCombat, 2).LeaderboardPlace, "player 2 stays in slot 7 during combat");
+
+			var nextRoundPlaces = new Dictionary<int, int>
+			{
+				{ 1, 1 }, { 6, 2 }, { 8, 3 }, { 2, 4 }, { 3, 5 }, { 4, 6 }, { 7, 7 }, { 5, 8 }
+			};
+			layout.RecordTurnStartCapture(gameStartGeneration: 1, turnStartGeneration: 10, nextRoundPlaces);
+			var nextRoundResolved = layout.ResolvePlayers(swappedMidShop, round: 10, inCombat: false, requireEightPlayers: true, gameStartGeneration: 1, turnStartGeneration: 10, out var nextRoundUpdated);
+			True(nextRoundUpdated, "next shop turn applies the new visual layout");
+			Equal(4, FindByPlayerId(nextRoundResolved, 2).LeaderboardPlace, "player 2 moves to slot 4 on next shop turn");
+			Equal(7, FindByPlayerId(nextRoundResolved, 7).LeaderboardPlace, "player 7 moves to slot 7 on next shop turn");
+		}
+
+		private static void TurnStartRealTimeCaptureOverridesDelayedTieSwap()
+		{
+			var layout = new LeaderboardLayoutTracker();
+			// Invalid Turn 1 capture with duplicate places must not lock prematurely.
+			layout.RecordTurnStartCapture(1, 1, new Dictionary<int, int>
+			{
+				{ 1, 1 }, { 2, 1 }, { 3, 1 }, { 4, 1 }, { 5, 2 }, { 6, 3 }, { 7, 4 }, { 8, 5 }
+			});
+			var initialEntities = Players(8);
+			layout.ResolvePlayers(initialEntities, round: 1, inCombat: false, requireEightPlayers: true, gameStartGeneration: 1, turnStartGeneration: 1, out var lockedEarly);
+			False(lockedEarly, "duplicate places at turn start are not locked");
+			False(layout.HasLockedLayout, "layout remains unlocked until distinct places exist");
+
+			var settledRealTime = new Dictionary<int, int>
+			{
+				{ 1, 1 }, { 2, 2 }, { 3, 3 }, { 4, 4 }, { 5, 5 }, { 6, 7 }, { 7, 6 }, { 8, 8 }
+			};
+			var lockedTurn1 = layout.LockWhenReady(initialEntities, round: 1, requireEightPlayers: true, gameStartGeneration: 1, turnStartGeneration: 1, settledRealTime, out var lockedReady);
+			True(lockedReady, "ready leaderboard locks using settled real-time places");
+			Equal(6, FindByPlayerId(lockedTurn1, 7).LeaderboardPlace, "real-time place overrides delayed tie order");
+			Equal(7, FindByPlayerId(lockedTurn1, 6).LeaderboardPlace, "tied neighbor reflects real-time place");
+
+			// Round 2: PowerTaskList lags behind a choice animation while TurnStart captured GameState.
+			var round2RealTime = new Dictionary<int, int>
+			{
+				{ 1, 1 }, { 2, 2 }, { 3, 3 }, { 4, 4 }, { 5, 5 }, { 6, 6 }, { 7, 7 }, { 8, 8 }
+			};
+			var laggedEntities = new[]
+			{
+				new LeaderboardPlayer(1, 1, true, false, 2),
+				new LeaderboardPlayer(2, 2, false, false, 2),
+				new LeaderboardPlayer(3, 3, false, false, 2),
+				new LeaderboardPlayer(4, 4, false, false, 2),
+				new LeaderboardPlayer(5, 5, false, false, 2),
+				new LeaderboardPlayer(7, 6, false, false, 2),
+				new LeaderboardPlayer(6, 7, false, false, 2),
+				new LeaderboardPlayer(8, 8, false, false, 2)
+			};
+			layout.RecordTurnStartCapture(1, 2, round2RealTime);
+			var round2Resolved = layout.ResolvePlayers(laggedEntities, round: 2, inCombat: false, requireEightPlayers: true, gameStartGeneration: 1, turnStartGeneration: 2, out var round2Updated);
+			True(round2Updated, "turn-start capture locks immediately on round 2");
+			Equal(6, FindByPlayerId(round2Resolved, 6).LeaderboardPlace, "turn-start capture overrides delayed PowerTaskList tie swap");
+			Equal(7, FindByPlayerId(round2Resolved, 7).LeaderboardPlace, "delayed PowerTaskList entity gets captured slot 7");
+		}
+
+		private static void ReconnectAndFalseCombatFlickerHandleVisualLayoutCorrectly()
+		{
+			var layout = new LeaderboardLayoutTracker();
+			var initial = Players(8);
+			layout.LockWhenReady(initial, round: 5, requireEightPlayers: true, gameStartGeneration: 1, turnStartGeneration: 5, realTimePlaces: null, out _);
+
+			var swapped = new[]
+			{
+				new LeaderboardPlayer(1, 1, true, false, 4),
+				new LeaderboardPlayer(2, 2, false, false, 4),
+				new LeaderboardPlayer(3, 3, false, false, 4),
+				new LeaderboardPlayer(4, 4, false, false, 4),
+				new LeaderboardPlayer(7, 5, false, false, 4),
+				new LeaderboardPlayer(6, 6, false, false, 4),
+				new LeaderboardPlayer(5, 7, false, false, 4),
+				new LeaderboardPlayer(8, 8, false, false, 4)
+			};
+			layout.ResolvePlayers(swapped, round: 5, inCombat: true, requireEightPlayers: true, gameStartGeneration: 1, turnStartGeneration: 5, out var flickerEnter);
+			False(flickerEnter, "combat start keeps locked layout");
+			var afterFlicker = layout.ResolvePlayers(swapped, round: 5, inCombat: false, requireEightPlayers: true, gameStartGeneration: 1, turnStartGeneration: 5, out var flickerExit);
+			False(flickerExit, "false combat phase flicker in the same round does not unlock layout");
+			Equal(5, FindByPlayerId(afterFlicker, 5).LeaderboardPlace, "player 5 remains locked in slot 5 after phase flicker");
+
+			// Reconnecting in the same round triggers Hearthstone's OnCreateGame -> UpdateLayout().
+			var unlockedOnReconnect = layout.ResolvePlayers(swapped, round: 5, inCombat: false, requireEightPlayers: true, gameStartGeneration: 2, turnStartGeneration: 5, out _);
+			False(layout.HasLockedLayout, "reconnect game-start generation unlocks stale layout");
+			var relocked = layout.LockWhenReady(unlockedOnReconnect, round: 5, requireEightPlayers: true, gameStartGeneration: 2, turnStartGeneration: 5, realTimePlaces: null, out var relockedNow);
+			True(relockedNow, "reconnect locks the fresh post-reconnect layout");
+			Equal(5, FindByPlayerId(relocked, 7).LeaderboardPlace, "player 7 moves to slot 5 after reconnect");
+			Equal(7, FindByPlayerId(relocked, 5).LeaderboardPlace, "player 5 moves to slot 7 after reconnect");
+		}
+
+		private static void GameStateLeaderboardParserTracksRealTimePlacesAcrossTransformsAndReconnects()
+		{
+			var parser = new GameStateLeaderboardParser();
+			var log = new List<string>
+			{
+				"D 08:11:45.0000000 GameState.DebugPrintPower() - CREATE_GAME",
+				"D 08:11:45.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=101 CardID=HERO_A",
+				"D 08:11:45.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=HERO",
+				"D 08:11:45.0000000 GameState.DebugPrintPower() -     tag=ZONE value=SETASIDE",
+				"D 08:11:45.0000000 GameState.DebugPrintPower() -     tag=PLAYER_ID value=2",
+				"D 08:11:45.0000000 GameState.DebugPrintPower() -     tag=PLAYER_LEADERBOARD_PLACE value=7",
+				"D 08:11:45.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=102 CardID=HERO_B",
+				"D 08:11:45.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=HERO",
+				"D 08:11:45.0000000 GameState.DebugPrintPower() -     tag=ZONE value=SETASIDE",
+				"D 08:11:45.0000000 GameState.DebugPrintPower() -     tag=PLAYER_ID value=5",
+				"D 08:11:45.0000000 GameState.DebugPrintPower() -     tag=PLAYER_LEADERBOARD_PLACE value=6",
+				"D 08:11:45.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=103 CardID=MINION_X",
+				"D 08:11:45.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=MINION",
+				"D 08:11:45.0000000 GameState.DebugPrintPower() -     tag=PLAYER_ID value=2"
+			};
+			parser.Sync(log);
+			var places = parser.BuildPlayerPlaces();
+			Equal(2, places.Count, "initial hero entries are parsed");
+			Equal(7, places[2], "hero 101 place is 7");
+			Equal(6, places[5], "hero 102 place is 6");
+
+			// Incremental update: bracketed name with nested [DNT], plus hero transformation 102 -> 4026.
+			log.Add("D 08:20:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=[entityName=Hero [DNT] id=101 zone=SETASIDE zonePos=0 cardId=HERO_A player=16] tag=PLAYER_LEADERBOARD_PLACE value=5");
+			log.Add("D 08:20:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=[entityName=Hero B id=102 zone=SETASIDE zonePos=0 cardId=HERO_B player=16] tag=PLAYER_LEADERBOARD_PLACE value=0");
+			log.Add("D 08:20:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=[entityName=Hero B id=102 zone=SETASIDE zonePos=0 cardId=HERO_B player=16] tag=ZONE value=REMOVEDFROMGAME");
+			log.Add("D 08:20:00.0000000 GameState.DebugPrintPower() -     FULL_ENTITY - Creating ID=4026 CardID=HERO_B_TRANSFORMED");
+			log.Add("D 08:20:00.0000000 GameState.DebugPrintPower() -         tag=CARDTYPE value=HERO");
+			log.Add("D 08:20:00.0000000 GameState.DebugPrintPower() -         tag=ZONE value=SETASIDE");
+			log.Add("D 08:20:00.0000000 GameState.DebugPrintPower() -         tag=PLAYER_ID value=5");
+			log.Add("D 08:20:00.0000000 GameState.DebugPrintPower() -         tag=PLAYER_LEADERBOARD_PLACE value=8");
+			log.Add("D 08:20:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=999 tag=PLAYER_LEADERBOARD_PLACE value=3");
+			parser.Sync(log);
+			var updated = parser.BuildPlayerPlaces(new Dictionary<int, int> { { 999, 7 } });
+			Equal(5, updated[2], "nested bracket entity tag change updates place");
+			Equal(8, updated[5], "transformed hero replacement provides new place");
+			Equal(3, updated[7], "entity-id fallback resolves place when FULL_ENTITY was missed");
+
+			// Reconnect resets previous entities via CREATE_GAME.
+			log.Add("D 08:30:00.0000000 GameState.DebugPrintPower() - CREATE_GAME");
+			log.Add("D 08:30:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=101 CardID=HERO_A");
+			log.Add("D 08:30:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=HERO");
+			log.Add("D 08:30:00.0000000 GameState.DebugPrintPower() -     tag=PLAYER_ID value=2");
+			log.Add("D 08:30:00.0000000 GameState.DebugPrintPower() -     tag=PLAYER_LEADERBOARD_PLACE value=4");
+			parser.Sync(log);
+			var afterReconnect = parser.BuildPlayerPlaces();
+			Equal(1, afterReconnect.Count, "CREATE_GAME clears stale entities");
+			Equal(4, afterReconnect[2], "reconnect place is parsed cleanly");
+		}
+
+		private static LeaderboardPlayer FindByPlayerId(IReadOnlyList<LeaderboardPlayer> players, int playerId)
+		{
+			foreach(var player in players)
+			{
+				if(player.PlayerId == playerId)
+					return player;
+			}
+			throw new InvalidOperationException("player not found: " + playerId);
 		}
 
 		private static void MatchIdentityUsesNewStatsHandleAfterMenu()

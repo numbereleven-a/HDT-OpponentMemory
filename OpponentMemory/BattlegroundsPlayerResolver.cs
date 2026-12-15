@@ -10,9 +10,17 @@ namespace OpponentMemory
 {
 	public sealed class BattlegroundsPlayerResolver
 	{
+		private readonly object _powerLogSync = new object();
+		private readonly GameStateLeaderboardParser _powerLogParser = new GameStateLeaderboardParser();
 		private Entity[]? _entityCache;
 
 		public void BeginTick() => _entityCache = null;
+
+		public void ResetPowerLogCache()
+		{
+			lock(_powerLogSync)
+				_powerLogParser.Reset();
+		}
 
 		public bool IsSupportedSoloMatch()
 		{
@@ -100,6 +108,98 @@ namespace OpponentMemory
 				.OrderBy(x => x.Place)
 				.Select(x => new LeaderboardPlayer(x.PlayerId, x.Place, x.PlayerId == localPlayerId, x.Hero.GetTag(GameTag.HEALTH) > 0 && x.Hero.Health <= 0, x.Hero.GetTag(GameTag.PLAYER_TECH_LEVEL)))
 				.ToArray();
+		}
+
+		public IReadOnlyDictionary<int, int>? SnapshotRealTimeLeaderboardPlaces()
+		{
+			var game = Core.Game;
+			if(game == null)
+				return null;
+
+			var entities = SnapshotEntities();
+			var entityIdToPlayerId = new Dictionary<int, int>();
+			var heroesByPlayer = new Dictionary<int, List<Entity>>();
+			for(var i = 0; i < entities.Length; i++)
+			{
+				var entity = entities[i];
+				if(!entity.IsHero)
+					continue;
+				var playerId = entity.GetTag(GameTag.PLAYER_ID);
+				if(playerId <= 0)
+					continue;
+				entityIdToPlayerId[entity.Id] = playerId;
+				var place = entity.GetTag(GameTag.PLAYER_LEADERBOARD_PLACE);
+				if(place is < 1 or > 8)
+					continue;
+				if(!heroesByPlayer.TryGetValue(playerId, out var list))
+				{
+					list = new List<Entity>(2);
+					heroesByPlayer.Add(playerId, list);
+				}
+				list.Add(entity);
+			}
+
+			var entityPlaces = new Dictionary<int, int>(heroesByPlayer.Count);
+			foreach(var pair in heroesByPlayer)
+			{
+				var preferred = SelectPreferredHero(pair.Value);
+				if(preferred != null)
+					entityPlaces[pair.Key] = preferred.GetTag(GameTag.PLAYER_LEADERBOARD_PLACE);
+			}
+
+			Dictionary<int, int>? powerLogPlaces = null;
+			var powerLog = game.PowerLog;
+			if(powerLog != null)
+			{
+				lock(_powerLogSync)
+				{
+					for(var attempt = 0; attempt < 2; attempt++)
+					{
+						try
+						{
+							_powerLogParser.Sync(powerLog);
+							powerLogPlaces = _powerLogParser.BuildPlayerPlaces(entityIdToPlayerId);
+							break;
+						}
+						catch(ArgumentOutOfRangeException)
+						{
+							_powerLogParser.Reset();
+						}
+						catch(InvalidOperationException)
+						{
+							_powerLogParser.Reset();
+						}
+					}
+				}
+			}
+
+			if(powerLogPlaces != null && powerLogPlaces.Count > 0)
+			{
+				var minimumCount = Math.Max(1, entityPlaces.Count);
+				if(LeaderboardLayoutTracker.HasDistinctValidPlaces(powerLogPlaces, minimumCount) && CoversAllKeys(powerLogPlaces, entityPlaces))
+					return powerLogPlaces;
+
+				var merged = new Dictionary<int, int>(entityPlaces);
+				foreach(var pair in powerLogPlaces)
+					merged[pair.Key] = pair.Value;
+				if(LeaderboardLayoutTracker.HasDistinctValidPlaces(merged, minimumCount))
+					return merged;
+				if(entityPlaces.Count > 0 && LeaderboardLayoutTracker.HasDistinctValidPlaces(entityPlaces, entityPlaces.Count))
+					return entityPlaces;
+				return merged;
+			}
+
+			return entityPlaces.Count > 0 ? entityPlaces : null;
+		}
+
+		private static bool CoversAllKeys(IReadOnlyDictionary<int, int> candidate, IReadOnlyDictionary<int, int> required)
+		{
+			foreach(var key in required.Keys)
+			{
+				if(!candidate.ContainsKey(key))
+					return false;
+			}
+			return true;
 		}
 
 		private Entity? FindHero(int playerId)

@@ -22,6 +22,7 @@ namespace OpponentMemory
 		private readonly BattlegroundsPlayerResolver _resolver = new BattlegroundsPlayerResolver();
 		private readonly OpponentMemoryOverlay _overlay = new OpponentMemoryOverlay();
 		private readonly LeaderboardReadiness _leaderboardReadiness = new LeaderboardReadiness();
+		private readonly LeaderboardLayoutTracker _layoutTracker = new LeaderboardLayoutTracker();
 		private readonly TavernTierPulseTracker _pulseTracker = new TavernTierPulseTracker();
 		private readonly MatchIdentityRecovery _matchIdentityRecovery = new MatchIdentityRecovery();
 		private readonly Action _hideOverlayAction;
@@ -199,8 +200,34 @@ namespace OpponentMemory
 					_tracker.Schedule(round, scheduled, GetScheduledGhostStatus(round, scheduled, false));
 				_wasCombat = combat;
 				var nowUtc = DateTime.UtcNow;
-				var players = _resolver.GetLeaderboardPlayers();
-				var leaderboardReady = _leaderboardReadiness.IsReady(players, _resolver.RequiresEightPlayerLeaderboard(), nowUtc);
+				var requireEightPlayers = _resolver.RequiresEightPlayerLeaderboard();
+				var gameStartGeneration = Volatile.Read(ref _gameStartGeneration);
+				var turnStartGeneration = Volatile.Read(ref _playerTurnStartGeneration);
+				var livePlayers = _resolver.GetLeaderboardPlayers();
+				var players = _layoutTracker.ResolvePlayers(
+					livePlayers,
+					round,
+					combat,
+					requireEightPlayers,
+					gameStartGeneration,
+					turnStartGeneration,
+					out var layoutUpdated);
+				var leaderboardReady = _leaderboardReadiness.IsReady(players, requireEightPlayers, nowUtc);
+				if(leaderboardReady && !_layoutTracker.HasLockedLayout)
+				{
+					players = _layoutTracker.LockWhenReady(
+						players,
+						round,
+						requireEightPlayers,
+						gameStartGeneration,
+						turnStartGeneration,
+						_resolver.SnapshotRealTimeLeaderboardPlaces(),
+						out var newlyLocked);
+					layoutUpdated |= newlyLocked;
+					leaderboardReady = _leaderboardReadiness.IsReady(players, requireEightPlayers, nowUtc);
+				}
+				if(layoutUpdated)
+					RequestOverlayRefresh();
 				if(leaderboardReady && _pulseTracker.Update(players, round, combat, settings.PulseOnTavernTierUpgrade, settings.TavernTierPulseDurationSeconds, nowUtc))
 					RequestOverlayRefresh();
 				if(settings.HideOverlayWhenHearthstoneIsNotFocused && !User32.IsHearthstoneInForeground())
@@ -336,14 +363,23 @@ namespace OpponentMemory
 		internal void HandleGameStart()
 		{
 			if(_loaded)
+			{
 				Interlocked.Increment(ref _gameStartGeneration);
+				_resolver.ResetPowerLogCache();
+			}
 		}
 
 		internal void HandleTurnStart(ActivePlayer player)
 		{
 			if(_loaded && player == ActivePlayer.Player)
 			{
-				Interlocked.Increment(ref _playerTurnStartGeneration);
+				var game = Core.Game;
+				var shouldCaptureLayout = game != null && !game.IsInMenu && game.IsBattlegroundsSoloMatch && !game.IsBattlegroundsDuosMatch;
+				var gameStartGeneration = Volatile.Read(ref _gameStartGeneration);
+				var realTimePlaces = shouldCaptureLayout ? _resolver.SnapshotRealTimeLeaderboardPlaces() : null;
+				var turnStartGeneration = Interlocked.Increment(ref _playerTurnStartGeneration);
+				if(realTimePlaces != null)
+					_layoutTracker.RecordTurnStartCapture(gameStartGeneration, turnStartGeneration, realTimePlaces);
 				Interlocked.Exchange(ref _turnStartCompletionRequested, 1);
 			}
 		}
@@ -435,7 +471,7 @@ namespace OpponentMemory
 		{
 			var version = typeof(OpponentMemoryPlugin).Assembly.GetName().Version;
 			if(version == null)
-				return new Version(1, 8, 6);
+				return new Version(1, 8, 7);
 			return version.Revision > 0
 				? new Version(version.Major, version.Minor, Math.Max(0, version.Build), version.Revision)
 				: new Version(version.Major, version.Minor, Math.Max(0, version.Build));
@@ -520,6 +556,8 @@ namespace OpponentMemory
 			_wasCombat = null;
 			_wasSupported = false;
 			_leaderboardReadiness.Reset();
+			_layoutTracker.Reset();
+			_resolver.ResetPowerLogCache();
 			_pulseTracker.Reset();
 			_matchIdentityRecovery.Reset();
 			ResetGhostStatusCache();
@@ -548,6 +586,8 @@ namespace OpponentMemory
 			_sawMenu = false;
 			_gameHandle = null;
 			_leaderboardReadiness.Reset();
+			_layoutTracker.Reset();
+			_resolver.ResetPowerLogCache();
 			_pulseTracker.Reset();
 			_matchIdentityRecovery.Reset();
 			ResetGhostStatusCache();
