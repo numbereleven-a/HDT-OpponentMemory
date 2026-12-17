@@ -82,6 +82,9 @@ namespace OpponentMemory.Tests
 			PrereleaseNumericIdentifiersAreComparedNumerically();
 			InvalidReleaseVersionIsRejected();
 			InvalidUpdateRepositoryIsRejected();
+			ArmySettingsAreNormalizedAndCopied();
+			ArmyProviderParsesTeamsAndMatchesHeroCardId();
+			ArmyDisplayScopeFiltersVisibility();
 			Console.WriteLine("All Opponent Memory tests passed.");
 			return 0;
 		}
@@ -969,6 +972,95 @@ namespace OpponentMemory.Tests
 		{
 			Throws<ArgumentException>(() => VersionChecker.ValidateRepository("owner/repository/extra"), "repository with an extra path is rejected");
 			Throws<ArgumentException>(() => VersionChecker.ValidateRepository("../repository"), "repository traversal is rejected");
+		}
+
+		private sealed class FakeTeam
+		{
+			public bool Revealed { get; set; }
+			public List<FakeTile> Tiles { get; set; } = new List<FakeTile>();
+		}
+
+		private sealed class FakeTile
+		{
+			public string? HeroCardId { get; set; }
+			public int? DominantRace { get; set; }
+			public int DominantRaceCount { get; set; }
+		}
+
+		private static void ArmySettingsAreNormalizedAndCopied()
+		{
+			var settings = new OpponentMemorySettings
+			{
+				ArmyDisplayScope = (ArmyDisplayScope)99,
+				ArmyStyle = (ArmyBadgeStyle)99,
+				ArmyPlacement = (ArmyPlacement)99,
+				ArmyIconSize = 999,
+				ArmySpacing = -5
+			};
+			settings.Normalize();
+			True(settings.ShowOpponentArmy, "army display enabled by default");
+			Equal(ArmyDisplayScope.NextOpponentOnly, settings.ArmyDisplayScope, "invalid army scope defaults to next opponent only");
+			Equal(ArmyBadgeStyle.ModernWithCount, settings.ArmyStyle, "invalid army style defaults to modern with count");
+			Equal(ArmyPlacement.StackBelowTier, settings.ArmyPlacement, "invalid army placement defaults to below tier");
+			Equal(22d, settings.ArmyIconSize, "invalid army icon size falls back to default");
+			Equal(2d, settings.ArmySpacing, "invalid army spacing falls back to default");
+
+			var custom = new OpponentMemorySettings
+			{
+				ShowOpponentArmy = false,
+				ArmyDisplayScope = ArmyDisplayScope.AllOpponents,
+				ArmyStyle = ArmyBadgeStyle.Framed,
+				ArmyPlacement = ArmyPlacement.HorizontalOuter,
+				ArmyIconSize = 28,
+				ArmySpacing = 6
+			};
+			var copy = custom.Clone();
+			False(copy.ShowOpponentArmy, "army visibility is copied");
+			Equal(ArmyDisplayScope.AllOpponents, copy.ArmyDisplayScope, "army scope is copied");
+			Equal(ArmyBadgeStyle.Framed, copy.ArmyStyle, "army style is copied");
+			Equal(ArmyPlacement.HorizontalOuter, copy.ArmyPlacement, "army placement is copied");
+			Equal(28d, copy.ArmyIconSize, "army icon size is copied");
+			Equal(6d, copy.ArmySpacing, "army spacing is copied");
+		}
+
+		private static void ArmyProviderParsesTeamsAndMatchesHeroCardId()
+		{
+			var teams = new[]
+			{
+				new FakeTeam { Revealed = true, Tiles = { new FakeTile { HeroCardId = "HERO_A", DominantRace = 23, DominantRaceCount = 4 } } },
+				new FakeTeam { Revealed = false, Tiles = { new FakeTile { HeroCardId = "HERO_B", DominantRace = 18, DominantRaceCount = 5 } } },
+				new FakeTeam { Revealed = true, Tiles = { new FakeTile { HeroCardId = "HERO_C", DominantRace = 26, DominantRaceCount = 0 } } }
+			};
+			var parsed = LeaderboardArmyProvider.ParseTeams(teams);
+			Equal(3, parsed.Length, "all leaderboard slots are parsed");
+			True(parsed[0].Revealed, "slot 1 is revealed");
+			Equal<int?>(23, parsed[0].DominantRace, "slot 1 race is pirate");
+			Equal(4, parsed[0].DominantRaceCount, "slot 1 count is preserved");
+			False(parsed[1].Revealed, "unrevealed team stays hidden");
+			Equal<int?>(null, parsed[1].DominantRace, "unrevealed team hides race");
+			Equal<int?>(26, parsed[2].DominantRace, "mixed warband maps to race ALL");
+			Equal(0, parsed[2].DominantRaceCount, "mixed warband count is zero");
+
+			var provider = new LeaderboardArmyProvider();
+			provider.SetEntriesForTesting(parsed);
+			True(provider.TryGetForPlayer(3, "HERO_A", out var matchedByHero), "swapped slot still matches unique hero card id");
+			Equal<int?>(23, matchedByHero.DominantRace, "matched hero keeps its own army race");
+			provider.Reset();
+			False(provider.TryGetForPlayer(1, "HERO_A", out _), "reset clears cached army entries");
+		}
+
+		private static void ArmyDisplayScopeFiltersVisibility()
+		{
+			var allSettings = new OpponentMemorySettings { ShowOpponentArmy = true, ArmyDisplayScope = ArmyDisplayScope.AllOpponents };
+			True(OpponentMemoryOverlay.ShouldShowArmy(allSettings, 20, false), "all-opponents mode shows non-scheduled opponent");
+			False(OpponentMemoryOverlay.ShouldShowArmy(allSettings, null, true), "missing dominant race stays hidden");
+
+			var nextOnly = new OpponentMemorySettings { ShowOpponentArmy = true, ArmyDisplayScope = ArmyDisplayScope.NextOpponentOnly };
+			False(OpponentMemoryOverlay.ShouldShowArmy(nextOnly, 20, false), "next-opponent mode hides other opponents");
+			True(OpponentMemoryOverlay.ShouldShowArmy(nextOnly, 20, true), "next-opponent mode shows scheduled opponent");
+
+			var disabled = new OpponentMemorySettings { ShowOpponentArmy = false, ArmyDisplayScope = ArmyDisplayScope.AllOpponents };
+			False(OpponentMemoryOverlay.ShouldShowArmy(disabled, 20, true), "disabled army setting hides icon");
 		}
 
 		private static void True(bool value, string name) { if(!value) throw new InvalidOperationException(name); }

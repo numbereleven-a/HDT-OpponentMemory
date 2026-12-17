@@ -8,6 +8,9 @@ namespace OpponentMemory
 	public enum CounterSide { Left, Right }
 	public enum OverlayTextStyle { Classic, Outlined, Badge }
 	public enum TavernTierStyle { Dice, Shield, Hexagon, DiceNumber }
+	public enum ArmyDisplayScope { AllOpponents, NextOpponentOnly }
+	public enum ArmyBadgeStyle { Modern, ModernWithCount, Classic, ClassicWithCount, Framed }
+	public enum ArmyPlacement { StackBelowTier, StackAboveTier, HorizontalOuter, OppositeSide }
 
 	public sealed class OpponentMemorySettings
 	{
@@ -32,6 +35,12 @@ namespace OpponentMemory
 		public TavernTierStyle TierStyle { get; set; } = TavernTierStyle.Shield;
 		public string TierBackgroundColor { get; set; } = "#68236F";
 		public double OpponentInfoSpacing { get; set; } = 6;
+		public bool ShowOpponentArmy { get; set; } = true;
+		public ArmyDisplayScope ArmyDisplayScope { get; set; } = ArmyDisplayScope.NextOpponentOnly;
+		public ArmyBadgeStyle ArmyStyle { get; set; } = ArmyBadgeStyle.ModernWithCount;
+		public ArmyPlacement ArmyPlacement { get; set; } = ArmyPlacement.StackBelowTier;
+		public double ArmyIconSize { get; set; } = 22;
+		public double ArmySpacing { get; set; } = 2;
 		public bool HighlightLastOpponent { get; set; } = true;
 		public bool ColorLastOpponentByCombatResult { get; set; }
 		public bool CountGhostEncounters { get; set; } = true;
@@ -56,6 +65,11 @@ namespace OpponentMemory
 			TavernTierPulseDurationSeconds = Clamp(TavernTierPulseDurationSeconds, .5, 10, 3);
 			OpponentInfoSize = Clamp(OpponentInfoSize, 16, 48, 26);
 			OpponentInfoSpacing = Clamp(OpponentInfoSpacing, 0, 30, 6);
+			if(!Enum.IsDefined(typeof(ArmyDisplayScope), ArmyDisplayScope)) ArmyDisplayScope = ArmyDisplayScope.NextOpponentOnly;
+			if(!Enum.IsDefined(typeof(ArmyBadgeStyle), ArmyStyle)) ArmyStyle = ArmyBadgeStyle.ModernWithCount;
+			if(!Enum.IsDefined(typeof(ArmyPlacement), ArmyPlacement)) ArmyPlacement = ArmyPlacement.StackBelowTier;
+			ArmyIconSize = Clamp(ArmyIconSize, 14, 48, 22);
+			ArmySpacing = Clamp(ArmySpacing, 0, 20, 2);
 			HorizontalOffset = Clamp(HorizontalOffset, -300, 300, 8);
 			PerRowHorizontalOffset = Clamp(PerRowHorizontalOffset, -20, 20, -2);
 			VerticalOffset = Clamp(VerticalOffset, -200, 200, 0);
@@ -84,6 +98,12 @@ namespace OpponentMemory
 			TavernTierPulseDurationSeconds = source.TavernTierPulseDurationSeconds;
 			OpponentInfoSize = source.OpponentInfoSize;
 			OpponentInfoSpacing = source.OpponentInfoSpacing;
+			ShowOpponentArmy = source.ShowOpponentArmy;
+			ArmyDisplayScope = source.ArmyDisplayScope;
+			ArmyStyle = source.ArmyStyle;
+			ArmyPlacement = source.ArmyPlacement;
+			ArmyIconSize = source.ArmyIconSize;
+			ArmySpacing = source.ArmySpacing;
 			Enabled = source.Enabled;
 			CounterSide = source.CounterSide;
 			HorizontalOffset = source.HorizontalOffset;

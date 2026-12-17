@@ -23,6 +23,7 @@ namespace OpponentMemory
 		private readonly OpponentMemoryOverlay _overlay = new OpponentMemoryOverlay();
 		private readonly LeaderboardReadiness _leaderboardReadiness = new LeaderboardReadiness();
 		private readonly LeaderboardLayoutTracker _layoutTracker = new LeaderboardLayoutTracker();
+		private readonly LeaderboardArmyProvider _armyProvider = new LeaderboardArmyProvider();
 		private readonly TavernTierPulseTracker _pulseTracker = new TavernTierPulseTracker();
 		private readonly MatchIdentityRecovery _matchIdentityRecovery = new MatchIdentityRecovery();
 		private readonly Action _hideOverlayAction;
@@ -79,6 +80,7 @@ namespace OpponentMemory
 			RequestOverlayRefresh();
 			_loaded = true;
 			GameEventBridge.Activate(this);
+			_armyProvider.Activate(RequestOverlayRefresh);
 			InvokeUi(() =>
 			{
 				_overlay.Attach();
@@ -91,6 +93,7 @@ namespace OpponentMemory
 		{
 			_loaded = false;
 			GameEventBridge.Deactivate(this);
+			_armyProvider.Deactivate();
 			ResetMatchState();
 			_overlayHidden = true;
 			InvokeUi(() => { _settingsWindow?.Close(); _settingsWindow = null; _overlay.Detach(); });
@@ -229,6 +232,8 @@ namespace OpponentMemory
 				if(layoutUpdated)
 					RequestOverlayRefresh();
 				if(leaderboardReady && _pulseTracker.Update(players, round, combat, settings.PulseOnTavernTierUpgrade, settings.TavernTierPulseDurationSeconds, nowUtc))
+					RequestOverlayRefresh();
+				if(leaderboardReady && settings.ShowOpponentArmy && _armyProvider.EnsureSeeded(nowUtc))
 					RequestOverlayRefresh();
 				if(settings.HideOverlayWhenHearthstoneIsNotFocused && !User32.IsHearthstoneInForeground())
 				{
@@ -443,6 +448,16 @@ namespace OpponentMemory
 			{
 				var player = players[index];
 				var isPulsing = !player.IsLocalPlayer && settings.PulseOnTavernTierUpgrade && _pulseTracker.IsPulsing(player.PlayerId, nowUtc);
+				int? dominantRace = null;
+				var dominantRaceCount = 0;
+				if(!player.IsLocalPlayer
+					&& settings.ShowOpponentArmy
+					&& _armyProvider.TryGetForPlayer(player.LeaderboardPlace, player.HeroCardId, out var army)
+					&& army.Revealed)
+				{
+					dominantRace = army.DominantRace;
+					dominantRaceCount = army.DominantRaceCount;
+				}
 				snapshots[index] = new OverlayPlayerSnapshot(
 					player.PlayerId,
 					player.LeaderboardPlace,
@@ -451,7 +466,9 @@ namespace OpponentMemory
 					_tracker.GetCount(player.PlayerId),
 					player.PlayerId == lastOpponentId,
 					player.PlayerId == scheduledOpponentId,
-					isPulsing);
+					isPulsing,
+					dominantRace,
+					dominantRaceCount);
 			}
 			return snapshots;
 		}
@@ -471,7 +488,7 @@ namespace OpponentMemory
 		{
 			var version = typeof(OpponentMemoryPlugin).Assembly.GetName().Version;
 			if(version == null)
-				return new Version(1, 8, 7);
+				return new Version(1, 9, 0);
 			return version.Revision > 0
 				? new Version(version.Major, version.Minor, Math.Max(0, version.Build), version.Revision)
 				: new Version(version.Major, version.Minor, Math.Max(0, version.Build));
@@ -557,6 +574,7 @@ namespace OpponentMemory
 			_wasSupported = false;
 			_leaderboardReadiness.Reset();
 			_layoutTracker.Reset();
+			_armyProvider.Reset();
 			_resolver.ResetPowerLogCache();
 			_pulseTracker.Reset();
 			_matchIdentityRecovery.Reset();
@@ -587,6 +605,7 @@ namespace OpponentMemory
 			_gameHandle = null;
 			_leaderboardReadiness.Reset();
 			_layoutTracker.Reset();
+			_armyProvider.Reset();
 			_resolver.ResetPowerLogCache();
 			_pulseTracker.Reset();
 			_matchIdentityRecovery.Reset();

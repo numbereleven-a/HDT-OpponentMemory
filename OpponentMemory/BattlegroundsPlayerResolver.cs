@@ -102,11 +102,32 @@ namespace OpponentMemory
 				.Select(entity => new { Entity = entity, PlayerId = entity.GetTag(GameTag.PLAYER_ID), Place = entity.GetTag(GameTag.PLAYER_LEADERBOARD_PLACE) })
 				.Where(x => x.PlayerId > 0 && x.Place > 0 && x.Place <= 8)
 				.GroupBy(x => x.PlayerId)
-				.Select(group => SelectPreferredHero(group.Select(x => x.Entity)))
-				.Where(hero => hero != null)
-				.Select(hero => new { Hero = hero!, PlayerId = hero!.GetTag(GameTag.PLAYER_ID), Place = hero!.GetTag(GameTag.PLAYER_LEADERBOARD_PLACE) })
-				.OrderBy(x => x.Place)
-				.Select(x => new LeaderboardPlayer(x.PlayerId, x.Place, x.PlayerId == localPlayerId, x.Hero.GetTag(GameTag.HEALTH) > 0 && x.Hero.Health <= 0, x.Hero.GetTag(GameTag.PLAYER_TECH_LEVEL)))
+				.Select(group =>
+				{
+					var hero = SelectPreferredHero(group.Select(x => x.Entity));
+					if(hero == null)
+						return null;
+					var tier = hero.GetTag(GameTag.PLAYER_TECH_LEVEL);
+					if(tier <= 0)
+					{
+						foreach(var candidate in group)
+						{
+							var candidateTier = candidate.Entity.GetTag(GameTag.PLAYER_TECH_LEVEL);
+							if(candidateTier > tier)
+								tier = candidateTier;
+						}
+					}
+					return new LeaderboardPlayer(
+						group.Key,
+						hero.GetTag(GameTag.PLAYER_LEADERBOARD_PLACE),
+						group.Key == localPlayerId,
+						hero.GetTag(GameTag.HEALTH) > 0 && hero.Health <= 0,
+						tier,
+						hero.CardId);
+				})
+				.Where(player => player != null)
+				.Select(player => player!)
+				.OrderBy(player => player.LeaderboardPlace)
 				.ToArray();
 		}
 
@@ -270,18 +291,20 @@ namespace OpponentMemory
 
 	public sealed class LeaderboardPlayer
 	{
-		public LeaderboardPlayer(int playerId, int leaderboardPlace, bool isLocalPlayer, bool isDead, int tavernTier = 0)
+		public LeaderboardPlayer(int playerId, int leaderboardPlace, bool isLocalPlayer, bool isDead, int tavernTier = 0, string? heroCardId = null)
 		{
 			PlayerId = playerId;
 			LeaderboardPlace = leaderboardPlace;
 			IsLocalPlayer = isLocalPlayer;
 			IsDead = isDead;
 			TavernTier = tavernTier > 0 ? tavernTier : (int?)null;
+			HeroCardId = string.IsNullOrWhiteSpace(heroCardId) ? null : heroCardId;
 		}
 		public int PlayerId { get; }
 		public int LeaderboardPlace { get; }
 		public bool IsLocalPlayer { get; }
 		public bool IsDead { get; }
 		public int? TavernTier { get; }
+		public string? HeroCardId { get; }
 	}
 }

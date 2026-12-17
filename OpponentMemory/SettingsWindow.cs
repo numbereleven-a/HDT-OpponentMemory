@@ -31,6 +31,9 @@ namespace OpponentMemory
 		private ComboBox _tierStyle = null!;
 		private ComboBox _tierBackground = null!;
 		private Slider _infoSize = null!, _infoSpacing = null!, _tierPulseDuration = null!;
+		private CheckBox _showArmy = null!;
+		private ComboBox _armyScope = null!, _armyPlacement = null!, _armyStyle = null!;
+		private Slider _armySize = null!, _armySpacing = null!;
 
 		public SettingsWindow(OpponentMemorySettings settings, Action<OpponentMemorySettings> apply, Version installedVersion)
 		{
@@ -296,14 +299,28 @@ namespace OpponentMemory
 			_tavernTier.Checked += (_, __) => UpdateOpponentInfoControls(); _tavernTier.Unchecked += (_, __) => UpdateOpponentInfoControls();
 			_pulseOnTierChange.Checked += (_, __) => UpdateOpponentInfoControls(); _pulseOnTierChange.Unchecked += (_, __) => UpdateOpponentInfoControls();
 			_tierPulseDuration = AddSlider(panel, "Tier pulse duration", .5, 10, .5, _draft.TavernTierPulseDurationSeconds, "s");
-			UpdateOpponentInfoControls();
 			AddLabel(panel, "Tier display style");
 			_tierStyle = new ComboBox { ItemsSource = Enum.GetValues(typeof(TavernTierStyle)), SelectedItem = _draft.TierStyle, Margin = new Thickness(0, 0, 0, 12) };
 			panel.Children.Add(_tierStyle);
 			_tierBackground = AddColorPicker(panel, "Shield and hexagon background color", _draft.TierBackgroundColor);
 			_infoSize = AddSlider(panel, "Tier badge size", 16, 48, 1, _draft.OpponentInfoSize);
 			_infoSpacing = AddSlider(panel, "Space before combat damage", 0, 30, 1, _draft.OpponentInfoSpacing);
-			panel.Children.Add(new TextBlock { Text = "Choose dice with dots (Dice), dice with a number (DiceNumber), a shield with stars, or a hexagon with a number. With encounter counts hidden, tier badges replace the counters and damage stays on the opposite side. Dice are black; shields and hexagons use their own background color. Last-opponent colors apply to all styles; a gold border marks the next opponent. Tier badges blink and pulse for the configured duration when an opponent changes tier, finish their current pulse cycle smoothly, and stop when combat or a new round starts. Unknown tiers stay hidden.", TextWrapping = TextWrapping.Wrap, Opacity = .7, Margin = new Thickness(0, 8, 0, 16) });
+			panel.Children.Add(new Separator { Margin = new Thickness(0, 8, 0, 12) });
+			_showArmy = AddCheck(panel, "Show opponent main minion type (HDT 1.62+)", _draft.ShowOpponentArmy);
+			_showArmy.Checked += (_, __) => UpdateOpponentInfoControls(); _showArmy.Unchecked += (_, __) => UpdateOpponentInfoControls();
+			AddLabel(panel, "Show minion type for");
+			_armyScope = new ComboBox { ItemsSource = ArmyScopeOptions, SelectedItem = ArmyScopeName(_draft.ArmyDisplayScope), Margin = new Thickness(0, 0, 0, 12) };
+			panel.Children.Add(_armyScope);
+			AddLabel(panel, "Minion type placement");
+			_armyPlacement = new ComboBox { ItemsSource = ArmyPlacementOptions, SelectedItem = ArmyPlacementName(_draft.ArmyPlacement), Margin = new Thickness(0, 0, 0, 12) };
+			panel.Children.Add(_armyPlacement);
+			AddLabel(panel, "Minion type style");
+			_armyStyle = new ComboBox { ItemsSource = ArmyStyleOptions, SelectedItem = ArmyStyleName(_draft.ArmyStyle), Margin = new Thickness(0, 0, 0, 12) };
+			panel.Children.Add(_armyStyle);
+			_armySize = AddSlider(panel, "Minion type icon size", 14, 48, 1, _draft.ArmyIconSize);
+			_armySpacing = AddSlider(panel, "Space between tier and minion type", 0, 20, 1, _draft.ArmySpacing);
+			UpdateOpponentInfoControls();
+			panel.Children.Add(new TextBlock { Text = "Choose dice with dots (Dice), dice with a number (DiceNumber), a shield with stars, or a hexagon with a number. With encounter counts hidden, tier badges replace the counters and damage stays on the opposite side. Dice are black; shields and hexagons use their own background color. Last-opponent colors apply to all styles; a gold border marks the next opponent. Main minion type icons use HDT's leaderboard data and icons (turn off HDT's built-in leaderboard tier/tribe overlay to avoid duplicates). Unknown tiers and empty boards stay hidden.", TextWrapping = TextWrapping.Wrap, Opacity = .7, Margin = new Thickness(0, 8, 0, 16) });
 			return new ScrollViewer { Content = panel };
 		}
 
@@ -317,6 +334,12 @@ namespace OpponentMemory
 			_draft.TierBackgroundColor = ColorValue(_tierBackground, allowTransparentFallback: false);
 			_draft.OpponentInfoSize = _infoSize.Value;
 			_draft.OpponentInfoSpacing = _infoSpacing.Value;
+			_draft.ShowOpponentArmy = _showArmy.IsChecked == true;
+			_draft.ArmyDisplayScope = SelectedArmyScope(_armyScope);
+			_draft.ArmyPlacement = SelectedArmyPlacement(_armyPlacement);
+			_draft.ArmyStyle = SelectedArmyStyle(_armyStyle);
+			_draft.ArmyIconSize = _armySize.Value;
+			_draft.ArmySpacing = _armySpacing.Value;
 			_draft.Enabled = _enabled.IsChecked == true;
 			_draft.CounterSide = _side.SelectedItem is CounterSide side ? side : CounterSide.Left;
 			_draft.ShowEncounterCounts = _counts.IsChecked == true; _draft.ShowLastCombatDamage = _damage.IsChecked == true; _draft.HighlightLastOpponent = _highlight.IsChecked == true;
@@ -335,11 +358,17 @@ namespace OpponentMemory
 			_pulseOnTierChange.IsChecked = _draft.PulseOnTavernTierUpgrade;
 			_strongTierPulse.IsChecked = _draft.StrongTavernTierPulse;
 			SetSliderValue(_tierPulseDuration, _draft.TavernTierPulseDurationSeconds);
-			UpdateOpponentInfoControls();
 			_tierStyle.SelectedItem = _draft.TierStyle;
 			SelectColor(_tierBackground, _draft.TierBackgroundColor);
 			SetSliderValue(_infoSize, _draft.OpponentInfoSize);
 			SetSliderValue(_infoSpacing, _draft.OpponentInfoSpacing);
+			_showArmy.IsChecked = _draft.ShowOpponentArmy;
+			_armyScope.SelectedItem = ArmyScopeName(_draft.ArmyDisplayScope);
+			_armyPlacement.SelectedItem = ArmyPlacementName(_draft.ArmyPlacement);
+			_armyStyle.SelectedItem = ArmyStyleName(_draft.ArmyStyle);
+			SetSliderValue(_armySize, _draft.ArmyIconSize);
+			SetSliderValue(_armySpacing, _draft.ArmySpacing);
+			UpdateOpponentInfoControls();
 			_enabled.IsChecked = _draft.Enabled; _side.SelectedItem = _draft.CounterSide; _counts.IsChecked = _draft.ShowEncounterCounts; _damage.IsChecked = _draft.ShowLastCombatDamage; _highlight.IsChecked = _draft.HighlightLastOpponent; _resultColors.IsChecked = _draft.ColorLastOpponentByCombatResult; _resultColorsInColors.IsChecked = _draft.ColorLastOpponentByCombatResult; _zeros.IsChecked = _draft.ShowZeroValues; _ghosts.IsChecked = _draft.CountGhostEncounters; _hideWhenUnfocused.IsChecked = _draft.HideOverlayWhenHearthstoneIsNotFocused;
 			_textStyle.SelectedItem = TextStyleName(_draft.TextStyle); SetSliderValue(_horizontal, _draft.HorizontalOffset); SetSliderValue(_perRowHorizontal, _draft.PerRowHorizontalOffset); SetSliderValue(_vertical, _draft.VerticalOffset); SetSliderValue(_nextOffset, _draft.NextOpponentExtraOffset); SetSliderValue(_scale, _draft.Scale * 100); SetSliderValue(_fontSize, _draft.FontSize); SetSliderValue(_textOpacity, _draft.TextOpacity); SetSliderValue(_backgroundOpacity, _draft.BackgroundOpacity);
 			_font.Text = _draft.FontFamily; _bold.IsChecked = _draft.BoldText; SelectColor(_normal, _draft.NormalTextColor); SelectColor(_last, _draft.LastOpponentTextColor); SelectColor(_win, _draft.WinTextColor); SelectColor(_loss, _draft.LossTextColor); SelectColor(_draw, _draft.DrawTextColor); SelectColor(_background, _draft.BackgroundColor); UpdateColorControls();
@@ -358,6 +387,22 @@ namespace OpponentMemory
 		}
 		private static readonly string[] PopularFonts = { "Segoe UI", "Arial", "Calibri", "Tahoma", "Verdana", "Trebuchet MS", "Georgia", "Times New Roman", "Consolas", "Courier New" };
 		private static readonly string[] TextStyleOptions = { "Light", "Outlined", "Badge" };
+		private static readonly string[] ArmyScopeOptions = { "All opponents", "Next opponent only" };
+		private static readonly string[] ArmyPlacementOptions =
+		{
+			"Below tavern tier (HDT style)",
+			"Above tavern tier",
+			"Beside tavern tier (outer)",
+			"Opposite side"
+		};
+		private static readonly string[] ArmyStyleOptions =
+		{
+			"Modern (HDT)",
+			"Modern + count",
+			"Classic (HDT)",
+			"Classic + count",
+			"Framed + count"
+		};
 		private static string TextStyleName(OverlayTextStyle style) => style == OverlayTextStyle.Classic ? "Light" : style.ToString();
 		private static OverlayTextStyle SelectedTextStyle(ComboBox picker)
 		{
@@ -366,6 +411,54 @@ namespace OpponentMemory
 				case "Light": return OverlayTextStyle.Classic;
 				case "Badge": return OverlayTextStyle.Badge;
 				default: return OverlayTextStyle.Outlined;
+			}
+		}
+		private static string ArmyScopeName(ArmyDisplayScope scope)
+			=> scope == ArmyDisplayScope.NextOpponentOnly ? ArmyScopeOptions[1] : ArmyScopeOptions[0];
+		private static ArmyDisplayScope SelectedArmyScope(ComboBox picker)
+			=> string.Equals(picker.SelectedItem as string, ArmyScopeOptions[1], StringComparison.Ordinal)
+				? ArmyDisplayScope.NextOpponentOnly
+				: ArmyDisplayScope.AllOpponents;
+		private static string ArmyPlacementName(ArmyPlacement placement)
+		{
+			switch(placement)
+			{
+				case ArmyPlacement.StackAboveTier: return ArmyPlacementOptions[1];
+				case ArmyPlacement.HorizontalOuter: return ArmyPlacementOptions[2];
+				case ArmyPlacement.OppositeSide: return ArmyPlacementOptions[3];
+				default: return ArmyPlacementOptions[0];
+			}
+		}
+		private static ArmyPlacement SelectedArmyPlacement(ComboBox picker)
+		{
+			switch(picker.SelectedItem as string)
+			{
+				case "Above tavern tier": return ArmyPlacement.StackAboveTier;
+				case "Beside tavern tier (outer)": return ArmyPlacement.HorizontalOuter;
+				case "Opposite side": return ArmyPlacement.OppositeSide;
+				default: return ArmyPlacement.StackBelowTier;
+			}
+		}
+		private static string ArmyStyleName(ArmyBadgeStyle style)
+		{
+			switch(style)
+			{
+				case ArmyBadgeStyle.Modern: return ArmyStyleOptions[0];
+				case ArmyBadgeStyle.Classic: return ArmyStyleOptions[2];
+				case ArmyBadgeStyle.ClassicWithCount: return ArmyStyleOptions[3];
+				case ArmyBadgeStyle.Framed: return ArmyStyleOptions[4];
+				default: return ArmyStyleOptions[1];
+			}
+		}
+		private static ArmyBadgeStyle SelectedArmyStyle(ComboBox picker)
+		{
+			switch(picker.SelectedItem as string)
+			{
+				case "Modern (HDT)": return ArmyBadgeStyle.Modern;
+				case "Classic (HDT)": return ArmyBadgeStyle.Classic;
+				case "Classic + count": return ArmyBadgeStyle.ClassicWithCount;
+				case "Framed + count": return ArmyBadgeStyle.Framed;
+				default: return ArmyBadgeStyle.ModernWithCount;
 			}
 		}
 		private ComboBox AddColorPicker(Panel panel, string label, string value)
@@ -394,6 +487,15 @@ namespace OpponentMemory
 			_pulseOnTierChange.IsEnabled = tierEnabled;
 			_strongTierPulse.IsEnabled = pulseEnabled;
 			_tierPulseDuration.IsEnabled = pulseEnabled;
+			if(_showArmy != null && _armyScope != null && _armyPlacement != null && _armyStyle != null && _armySize != null && _armySpacing != null)
+			{
+				var armyEnabled = _showArmy.IsChecked == true;
+				_armyScope.IsEnabled = armyEnabled;
+				_armyPlacement.IsEnabled = armyEnabled;
+				_armyStyle.IsEnabled = armyEnabled;
+				_armySize.IsEnabled = armyEnabled;
+				_armySpacing.IsEnabled = armyEnabled;
+			}
 		}
 
 		private void UpdateColorControls()

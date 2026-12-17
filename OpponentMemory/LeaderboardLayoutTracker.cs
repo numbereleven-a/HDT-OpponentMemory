@@ -179,7 +179,7 @@ namespace OpponentMemory
 				var player = livePlayers[i];
 				if(_lockedPlaces.TryGetValue(player.PlayerId, out var lockedPlace) && lockedPlace != player.LeaderboardPlace)
 				{
-					mapped[i] = new LeaderboardPlayer(player.PlayerId, lockedPlace, player.IsLocalPlayer, player.IsDead, player.TavernTier ?? 0);
+					mapped[i] = new LeaderboardPlayer(player.PlayerId, lockedPlace, player.IsLocalPlayer, player.IsDead, player.TavernTier ?? 0, player.HeroCardId);
 					changed = true;
 				}
 				else
