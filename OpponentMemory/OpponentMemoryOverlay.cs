@@ -67,12 +67,16 @@ namespace OpponentMemory
 		private Brush _drawBrush = Brushes.Yellow;
 		private Brush _tierDrawBrush = Brushes.Yellow;
 		private Brush _backgroundBrush = Brushes.Transparent;
+		private Panel? _host;
 		private bool _attached;
 
-		public void Attach()
+		public void Attach() => AttachTo(HdtApi.OverlayCanvas);
+
+		internal void AttachTo(Panel host)
 		{
 			if(_attached) return;
-			HdtApi.OverlayCanvas.Children.Add(_canvas);
+			host.Children.Add(_canvas);
+			_host = host;
 			_attached = true;
 		}
 
@@ -80,7 +84,8 @@ namespace OpponentMemory
 		{
 			if(!_attached) return;
 			StopTierPulses();
-			HdtApi.OverlayCanvas.Children.Remove(_canvas);
+			_host?.Children.Remove(_canvas);
+			_host = null;
 			_canvas.Children.Clear();
 			_countRows.Clear();
 			_damageRows.Clear();
@@ -103,8 +108,17 @@ namespace OpponentMemory
 			OpponentMemorySettings settings)
 		{
 			var overlayCanvas = HdtApi.OverlayCanvas;
-			var width = overlayCanvas.ActualWidth;
-			var height = overlayCanvas.ActualHeight;
+			Update(players, lastCombatOutcome, lastCombatDamage, settings, overlayCanvas.ActualWidth, overlayCanvas.ActualHeight);
+		}
+
+		internal void Update(
+			IReadOnlyList<OverlayPlayerSnapshot> players,
+			CombatOutcome lastCombatOutcome,
+			int? lastCombatDamage,
+			OpponentMemorySettings settings,
+			double width,
+			double height)
+		{
 			if(!_attached || !settings.Enabled || width <= 0 || height <= 0 || double.IsNaN(width) || double.IsNaN(height) || double.IsInfinity(width) || double.IsInfinity(height))
 			{
 				Hide();

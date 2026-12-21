@@ -4,7 +4,6 @@ using System.Diagnostics;
 using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Interop;
 using HearthDb.Enums;
 using Hearthstone_Deck_Tracker;
 using Hearthstone_Deck_Tracker.Enums;
@@ -488,7 +487,7 @@ namespace OpponentMemory
 		{
 			var version = typeof(OpponentMemoryPlugin).Assembly.GetName().Version;
 			if(version == null)
-				return new Version(1, 9, 0);
+				return new Version(1, 9, 1);
 			return version.Revision > 0
 				? new Version(version.Major, version.Minor, Math.Max(0, version.Build), version.Revision)
 				: new Version(version.Major, version.Minor, Math.Max(0, version.Build));
@@ -630,13 +629,14 @@ namespace OpponentMemory
 
 		private void ShowSettings() => InvokeUi(() =>
 		{
-			if(_settingsWindow != null) { _settingsWindow.Activate(); return; }
+			if(_settingsWindow != null)
+			{
+				if(_settingsWindow.WindowState == WindowState.Minimized)
+					_settingsWindow.WindowState = WindowState.Normal;
+				_settingsWindow.Activate();
+				return;
+			}
 			_settingsWindow = new SettingsWindow(_settings, ApplySettings, Version);
-			var owner = Application.Current?.MainWindow;
-			if(owner != null && !ReferenceEquals(owner, _settingsWindow) && new WindowInteropHelper(owner).Handle != IntPtr.Zero)
-				_settingsWindow.Owner = owner;
-			else
-				_settingsWindow.WindowStartupLocation = WindowStartupLocation.CenterScreen;
 			_settingsWindow.Closed += (_, __) => _settingsWindow = null;
 			_settingsWindow.Show();
 		});
