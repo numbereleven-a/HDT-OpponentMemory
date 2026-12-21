@@ -17,17 +17,7 @@ Opponent Memory — плагин для [Hearthstone Deck Tracker](https://githu
 
 ## Скриншоты
 
-### В игре
-
-![Уровни таверны рядом с портретами таблицы лидеров, подсветка прошлого оппонента и урон последнего боя](images/screenshot_tavern_tiers.png)
-
-### Общие настройки
-
-![Общие настройки Opponent Memory](images/screenshot_general.png)
-
-### Настройки информации об оппонентах
-
-![Стили отображения уровней таверны и размеры](images/screenshot_opponent_info.png)
+![Оверлей Opponent Memory в игре и окно настроек с живым предпросмотром](images/screenshot_overview.png)
 
 ## Возможности
 

@@ -17,17 +17,7 @@ For the Windows version of HDT. Solo Battlegrounds only.
 
 ## Screenshots
 
-### In game
-
-![Tavern tiers displayed beside leaderboard portraits, with the previous opponent highlighted and last combat damage on the opposite side](images/screenshot_tavern_tiers.png)
-
-### General settings
-
-![Opponent Memory general settings](images/screenshot_general.png)
-
-### Opponent info settings
-
-![Tavern tier display styles and size settings](images/screenshot_opponent_info.png)
+![Opponent Memory in-game leaderboard overlay and settings with live preview](images/screenshot_overview.png)
 
 ## Features
 
