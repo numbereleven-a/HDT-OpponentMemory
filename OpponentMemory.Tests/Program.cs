@@ -72,6 +72,7 @@ namespace OpponentMemory.Tests
 			CombatCompletionRequiresPositiveEvidence();
 			RoundAdvanceCompletesInterruptedCombatWithoutMenuOrTurnStart();
 			NormalRoundAdvancePreservesRecordedDamage();
+			StaleCombatFlagDuringLocalTurnDoesNotStartPhantomCombat();
 			EarlyCombatDamageIsAdoptedAtCombatStart();
 			OtherLobbyOpponentDamageIsIgnored();
 			UnconfirmedCombatTransitionIsAbandoned();
@@ -894,6 +895,44 @@ namespace OpponentMemory.Tests
 			var result = tracker.CompleteCombatWithDamage(2, 30, 30, false, true);
 			Equal(CombatOutcome.Win, result.Outcome, "recorded win survives normal round advance");
 			Equal<int?>(9, result.ExactDamage, "recorded 9 damage is not replaced by 0 draw");
+		}
+
+		private static void StaleCombatFlagDuringLocalTurnDoesNotStartPhantomCombat()
+		{
+			True(CombatResultTracker.IsCombatPhaseActive(true, false), "combat is active during opponent turn");
+			False(CombatResultTracker.IsCombatPhaseActive(false, false), "inactive combat flag stays inactive");
+			False(CombatResultTracker.IsCombatPhaseActive(true, true), "local player's shopping turn overrides stale combat flag");
+
+			// Round 11 finishes via round advance while HDT's IsBattlegroundsCombatPhase is still true
+			// (before HandleTurnStart clears it), but CURRENT_PLAYER is already set to the local player.
+			var encounters = new EncounterTracker();
+			var results = new CombatResultTracker();
+			encounters.Schedule(11, 3, false);
+			True(encounters.StartCombat(11), "round 11 combat starts");
+			results.StartCombat(7, 3, 22, 34, false, 11);
+			results.RecordHeroDamage(3, 20);
+
+			var round11Result = results.CompleteCombatWithDamage(3, 22, 14, false, true);
+			True(encounters.CompleteCombat(true), "round 11 completes");
+			Equal(CombatOutcome.Win, round11Result.Outcome, "round 11 records win");
+			Equal<int?>(20, round11Result.ExactDamage, "round 11 records exact damage");
+
+			// Next shopping turn already has round=12 and scheduled opponent=4, while combat flag is stale true.
+			var combatDuringShoppingStart = CombatResultTracker.IsCombatPhaseActive(isBattlegroundsCombatPhase: true, isLocalPlayersTurn: true);
+			False(combatDuringShoppingStart, "stale combat flag must not start round 12 during shopping transition");
+			encounters.Schedule(12, 4, false);
+			Equal<int?>(null, encounters.ActiveCombatOpponentPlayerId, "no phantom round 12 combat starts");
+			Equal<int?>(11, encounters.LastCountedRound, "round 12 remains uncounted until real combat");
+
+			// Real round 12 combat begins once CURRENT_PLAYER clears and combat phase is active.
+			True(CombatResultTracker.IsCombatPhaseActive(isBattlegroundsCombatPhase: true, isLocalPlayersTurn: false), "real round 12 combat is active");
+			True(encounters.StartCombat(12), "real round 12 combat starts");
+			results.StartCombat(7, 4, 22, 22, false, 12);
+			results.RecordHeroDamage(4, 40);
+			var round12Result = results.CompleteCombatWithDamage(4, 22, -18, false, true);
+			True(encounters.CompleteCombat(true), "real round 12 completes");
+			Equal(CombatOutcome.Win, round12Result.Outcome, "real round 12 records win instead of phantom draw");
+			Equal<int?>(40, round12Result.ExactDamage, "real round 12 records 40 lethal damage");
 		}
 
 		private static void EarlyCombatDamageIsAdoptedAtCombatStart()

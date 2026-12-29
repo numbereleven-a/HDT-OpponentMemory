@@ -134,7 +134,7 @@ namespace OpponentMemory
 					HideOverlay();
 					return;
 				}
-				var combat = Core.Game.IsBattlegroundsCombatPhase;
+				var combat = _resolver.IsCombatPhase();
 				var scheduled = _resolver.GetScheduledOpponentPlayerId();
 				if(!_wasSupported)
 				{
@@ -395,7 +395,7 @@ namespace OpponentMemory
 			var game = Core.Game;
 			if(game == null || game.IsInMenu || !game.IsBattlegroundsSoloMatch || game.IsBattlegroundsDuosMatch || game.Player.Id <= 0)
 				return;
-			var late = !game.IsBattlegroundsCombatPhase;
+			var late = !_resolver.IsCombatPhase();
 			if(late && !_combatCompletionGate.AcceptsLateDamage)
 				return;
 			var localPlayerId = _resolver.GetLocalPlayerId();
@@ -487,7 +487,7 @@ namespace OpponentMemory
 		{
 			var version = typeof(OpponentMemoryPlugin).Assembly.GetName().Version;
 			if(version == null)
-				return new Version(1, 9, 1);
+				return new Version(1, 9, 2);
 			return version.Revision > 0
 				? new Version(version.Major, version.Minor, Math.Max(0, version.Build), version.Revision)
 				: new Version(version.Major, version.Minor, Math.Max(0, version.Build));

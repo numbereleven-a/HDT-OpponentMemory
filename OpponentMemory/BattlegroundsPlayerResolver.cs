@@ -29,6 +29,14 @@ namespace OpponentMemory
 		}
 
 		public int GetRound() => Core.Game?.GetTurnNumber() ?? 0;
+		public bool IsCombatPhase()
+		{
+			var game = Core.Game;
+			if(game == null)
+				return false;
+			var isLocalPlayersTurn = game.PlayerEntity?.GetTag(GameTag.CURRENT_PLAYER) > 0;
+			return CombatResultTracker.IsCombatPhaseActive(game.IsBattlegroundsCombatPhase, isLocalPlayersTurn);
+		}
 		public int GetLocalPlayerId()
 		{
 			var game = Core.Game;

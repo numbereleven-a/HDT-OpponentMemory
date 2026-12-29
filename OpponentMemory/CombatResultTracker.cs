@@ -83,6 +83,9 @@ namespace OpponentMemory
 			return null;
 		}
 
+		public static bool IsCombatPhaseActive(bool isBattlegroundsCombatPhase, bool isLocalPlayersTurn)
+			=> isBattlegroundsCombatPhase && !isLocalPlayersTurn;
+
 		public static bool ShouldMarkRoundAdvanceInterrupted(int activeCombatRound, int currentRound)
 			=> activeCombatRound > 0 && currentRound > activeCombatRound + 1;
 
